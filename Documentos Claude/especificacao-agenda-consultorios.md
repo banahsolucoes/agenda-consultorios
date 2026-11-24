@@ -421,7 +421,7 @@ O webhook do WhatsApp agora olha **qual número recebeu a mensagem** antes de de
 
 **Histórico separado**: cada conversa guarda o modo (AGENDA ou LEAD) e o número por onde entrou. O mesmo telefone falando com a agenda e com o modo LEAD fica em duas conversas diferentes. Lembretes, mensagem do dia e "Nova conversa" do inbox usam sempre a conversa AGENDA do número da agenda. As conversas que já existiam viraram AGENDA.
 
-**Pendências**: o inbox mostra as conversas LEAD junto com as da agenda, sem distinção, e responder uma conversa LEAD pelo inbox ainda sai pelo número da agenda.
+**Pendências**: ~~o inbox mostra as conversas LEAD junto com as da agenda, sem distinção, e responder uma conversa LEAD pelo inbox ainda sai pelo número da agenda~~ (resolvido em 2026-11-24, §11.8).
 
 Detalhe técnico em `ARCHITECTURE.md` §10.13.
 
@@ -438,6 +438,19 @@ No modo LEAD, a Daiane virtual (assistente virtual da Dra. Pâmela) conversa com
 - **Variáveis novas**: `WHATSAPP_IA_LEAD_ATIVA` e `APP_URL` (endereço público do sistema, usado no link do mídia kit; se ausente, `https://agenda.banahdigital.com.br`).
 
 Detalhe técnico em `ARCHITECTURE.md` §10.14.
+
+### 11.8 Número do consultório em Coexistência — ativação com travas (2026-11-24)
+
+O número do consultório foi conectado pelo Embedded Signup (§11.5) e continua funcionando no app WhatsApp Business do celular. Este bloco prepara o modo LEAD nesse número com travas para a IA não atrapalhar o atendimento humano. **Nada liga sozinho**: o webhook do número e o canal são ligados à mão, por dois scripts (`scripts/assinar-webhook-canal.mjs` e `scripts/ativar-canal.mjs`).
+
+- **Mensagens enviadas pelo celular**: o que a equipe manda pelo app do celular aparece no histórico da conversa no inbox, como mensagem da clínica (não da IA). Se a IA estava atendendo essa conversa, ela para e a conversa fica "Aguardando humano", sem aviso para ninguém. Outros avisos da Meta exclusivos da Coexistência (sincronização de contatos, histórico antigo) são ignorados.
+- **Quando a IA não responde no número do consultório** (a mensagem é sempre gravada; ninguém é avisado):
+  - quem escreve é paciente cadastrado da clínica (mesmo critério de telefone do modo agenda), exceto os números de teste de `WHATSAPP_LEAD_TESTE_NUMEROS`, que podem ser pacientes e mesmo assim recebem resposta da IA;
+  - alguém da equipe mandou mensagem nessa conversa (pelo celular ou pelo inbox) nas últimas 24 horas;
+  - modo "somente teste" ligado (`WHATSAPP_LEAD_CANAL_SOMENTE_TESTE`, ligado se ausente): a IA só responde aos números de `WHATSAPP_LEAD_TESTE_NUMEROS`.
+- **Inbox**: responder uma conversa do número do consultório sai pelo próprio número do consultório. Cada conversa tem um selo: "Agenda", "Consultório" ou "Lead (teste)".
+
+Detalhe técnico em `ARCHITECTURE.md` §10.15.
 
 ---
 

@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getUsuarioLogado } from "@/lib/auth";
 import { pode } from "@/lib/permissoes";
 import { getProvider } from "@/lib/whatsapp/provider";
+import { canalDeEnvio } from "@/lib/whatsapp/canalConversa";
 import { formatarDataCurtaSP, formatarHoraSP } from "@/lib/timezone";
 
 // POST /api/whatsapp/conversas/[id]/template — inicia contato quando a
@@ -58,6 +59,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     nome: paciente.nome,
     data: formatarDataCurtaSP(proximoAgendamento.inicio),
     hora: formatarHoraSP(proximoAgendamento.inicio),
+    // Conversa de um CanalWhatsApp sai pelo próprio canal (§10.15). O template
+    // precisa estar aprovado também na WABA desse canal.
+    canal: await canalDeEnvio(conversa),
   });
 
   if (!resultado.ok) {

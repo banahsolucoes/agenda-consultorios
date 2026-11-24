@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getUsuarioLogado } from "@/lib/auth";
 import { pode } from "@/lib/permissoes";
 import { getProvider } from "@/lib/whatsapp/provider";
+import { canalDeEnvio } from "@/lib/whatsapp/canalConversa";
 
 // POST /api/whatsapp/conversas/[id]/enviar — envio manual (inbox) de uma
 // mensagem de texto livre. Só funciona dentro da janela de 24h da Meta
@@ -32,7 +33,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     );
   }
 
-  const resultado = await getProvider().enviarMensagemLivre(conversa.telefone, texto);
+  // Conversa de um CanalWhatsApp responde pelo próprio canal (§10.15).
+  const canal = await canalDeEnvio(conversa);
+  const resultado = await getProvider().enviarMensagemLivre(conversa.telefone, texto, canal);
   if (!resultado.ok) {
     return NextResponse.json({ erro: resultado.erro }, { status: 502 });
   }

@@ -2,12 +2,16 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_RESPOSTAS_IA_POR_CONVERSA,
   contarRespostasIa,
+  estadoAposEcoHumano,
+  houveMensagemHumanaRecente,
   iaLeadHabilitada,
   montarContexto,
   montarHistorico,
+  motivoBloqueioCanalLead,
   motivoParaNaoResponder,
   normalizarSaidaLead,
   planejarEnvios,
+  somenteTesteCanalLead,
   tempoDigitacaoMs,
   truncar,
 } from "./leadRegras";
@@ -251,5 +255,83 @@ describe("montarContexto", () => {
     expect(ctx).toContain("Nome da pessoa: Maria");
     expect(ctx).toContain("Palavra do CTA: nenhuma");
     expect(ctx).toContain("a própria pessoa escreveu primeiro");
+  });
+});
+
+describe("canal do consultório (Coexistência)", () => {
+  it("eco do app numa conversa aberta → aguardando_humano", () => {
+    expect(estadoAposEcoHumano("aberta")).toBe("aguardando_humano");
+  });
+  it("eco do app não mexe em conversa já com humano ou fechada", () => {
+    expect(estadoAposEcoHumano("aguardando_humano")).toBeNull();
+    expect(estadoAposEcoHumano("fechada")).toBeNull();
+  });
+
+  const livre = { ehPacienteCadastrado: false, houveHumanoRecente: false, somenteTeste: false, ehNumeroTeste: false };
+
+  it("sem trava → IA responde", () => {
+    expect(motivoBloqueioCanalLead(livre)).toBeNull();
+  });
+  it("paciente cadastrado → IA não responde", () => {
+    expect(motivoBloqueioCanalLead({ ...livre, ehPacienteCadastrado: true })).toBe("paciente_cadastrado");
+    expect(motivoBloqueioCanalLead({ ...livre, ehPacienteCadastrado: true, somenteTeste: true })).toBe(
+      "paciente_cadastrado"
+    );
+  });
+  it("número de teste ignora a regra de paciente cadastrado", () => {
+    expect(
+      motivoBloqueioCanalLead({ ...livre, ehPacienteCadastrado: true, somenteTeste: true, ehNumeroTeste: true })
+    ).toBeNull();
+  });
+  it("número de teste paciente continua sujeito à regra de humano nas últimas 24h", () => {
+    expect(
+      motivoBloqueioCanalLead({
+        ehPacienteCadastrado: true,
+        houveHumanoRecente: true,
+        somenteTeste: true,
+        ehNumeroTeste: true,
+      })
+    ).toBe("humano_recente");
+  });
+  it("humano nas últimas 24h → IA não responde", () => {
+    expect(motivoBloqueioCanalLead({ ...livre, houveHumanoRecente: true })).toBe("humano_recente");
+  });
+  it("somente teste: só números de teste recebem resposta", () => {
+    expect(motivoBloqueioCanalLead({ ...livre, somenteTeste: true })).toBe("somente_teste");
+    expect(motivoBloqueioCanalLead({ ...livre, somenteTeste: true, ehNumeroTeste: true })).toBeNull();
+  });
+
+  it("WHATSAPP_LEAD_CANAL_SOMENTE_TESTE: ausente = true, só \"false\" desliga", () => {
+    expect(somenteTesteCanalLead({})).toBe(true);
+    expect(somenteTesteCanalLead({ WHATSAPP_LEAD_CANAL_SOMENTE_TESTE: "true" })).toBe(true);
+    expect(somenteTesteCanalLead({ WHATSAPP_LEAD_CANAL_SOMENTE_TESTE: "" })).toBe(true);
+    expect(somenteTesteCanalLead({ WHATSAPP_LEAD_CANAL_SOMENTE_TESTE: "false" })).toBe(false);
+  });
+
+  describe("houveMensagemHumanaRecente", () => {
+    const agora = new Date("2026-11-24T12:00:00Z");
+    const horasAtras = (h: number) => new Date(agora.getTime() - h * 60 * 60 * 1000);
+
+    it("saída humana (eco ou inbox) há menos de 24h conta", () => {
+      expect(
+        houveMensagemHumanaRecente([{ direcao: "saida", respondidaPorIa: false, criadoEm: horasAtras(23) }], agora)
+      ).toBe(true);
+    });
+    it("saída humana há mais de 24h não conta", () => {
+      expect(
+        houveMensagemHumanaRecente([{ direcao: "saida", respondidaPorIa: false, criadoEm: horasAtras(25) }], agora)
+      ).toBe(false);
+    });
+    it("saída da IA e entrada do contato não contam", () => {
+      expect(
+        houveMensagemHumanaRecente(
+          [
+            { direcao: "saida", respondidaPorIa: true, criadoEm: horasAtras(1) },
+            { direcao: "entrada", respondidaPorIa: false, criadoEm: horasAtras(1) },
+          ],
+          agora
+        )
+      ).toBe(false);
+    });
   });
 });

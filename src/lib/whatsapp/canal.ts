@@ -53,6 +53,29 @@ export function classificarCanal(
   return null;
 }
 
+// Canal de envio de uma conversa já existente (inbox): conversa de um
+// CanalWhatsApp responde pelo próprio canal, independente de `ativo` (ativo
+// liga o processamento do webhook, não a resposta humana). Sem registro =
+// número da agenda.
+export function canalDeEnvioDaConversa(
+  registro: Omit<RegistroCanalWhatsApp, "ativo"> | null
+): CanalWhatsAppResolvido {
+  if (!registro) return { tipo: "AGENDA" };
+  return {
+    tipo: "LEAD",
+    canalId: registro.id,
+    clinicaId: registro.clinicaId,
+    phoneNumberId: registro.phoneNumberId,
+    accessToken: registro.accessToken,
+  };
+}
+
+// Selo do inbox: por onde a conversa entrou.
+export function rotuloCanalConversa(conversa: { modo: string; canalWhatsAppId: string | null }): string {
+  if (conversa.canalWhatsAppId) return "Consultório";
+  return conversa.modo === "LEAD" ? "Lead (teste)" : "Agenda";
+}
+
 // WHATSAPP_LEAD_TESTE_NUMEROS: lista separada por vírgula, E.164 sem "+".
 // Cada item passa por normalizarTelefoneE164 (o mesmo do remetente); itens
 // inválidos são ignorados.

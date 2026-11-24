@@ -205,6 +205,57 @@ export function motivoParaNaoResponder(params: {
   return null;
 }
 
+// ---------------------------------------------------------------------------
+// Travas do canal do consultório (CanalWhatsApp em Coexistência, §10.15).
+// Valem só para conversa de canal LEAD (CanalWhatsApp), não para número de
+// teste no canal da agenda.
+
+export const JANELA_HUMANO_RECENTE_MS = 24 * 60 * 60 * 1000;
+
+// WHATSAPP_LEAD_CANAL_SOMENTE_TESTE: só "false" libera a IA para qualquer
+// remetente do canal. Ausente ou qualquer outro valor = só números de teste.
+export function somenteTesteCanalLead(env: Record<string, string | undefined>): boolean {
+  return env.WHATSAPP_LEAD_CANAL_SOMENTE_TESTE !== "false";
+}
+
+export type MotivoBloqueioCanalLead = "paciente_cadastrado" | "humano_recente" | "somente_teste" | null;
+
+// Decide se a IA fica calada numa conversa do canal LEAD. A mensagem já foi
+// gravada; aqui só se decide se a IA é chamada. Nenhum desses casos notifica.
+// Número de teste (WHATSAPP_LEAD_TESTE_NUMEROS) ignora a regra de paciente
+// cadastrado (o número de teste costuma ser paciente); as demais valem.
+export function motivoBloqueioCanalLead(params: {
+  ehPacienteCadastrado: boolean;
+  houveHumanoRecente: boolean;
+  somenteTeste: boolean;
+  ehNumeroTeste: boolean;
+}): MotivoBloqueioCanalLead {
+  if (params.ehPacienteCadastrado && !params.ehNumeroTeste) return "paciente_cadastrado";
+  if (params.houveHumanoRecente) return "humano_recente";
+  if (params.somenteTeste && !params.ehNumeroTeste) return "somente_teste";
+  return null;
+}
+
+// Mensagem humana = saída que não foi da IA (eco do app do celular, envio
+// pelo inbox, template enviado pelo inbox), dentro da janela.
+export function houveMensagemHumanaRecente(
+  mensagens: { direcao: string; respondidaPorIa?: boolean; criadoEm: Date }[],
+  agora: Date,
+  janelaMs = JANELA_HUMANO_RECENTE_MS
+): boolean {
+  const limite = agora.getTime() - janelaMs;
+  return mensagens.some(
+    (m) => m.direcao === "saida" && !m.respondidaPorIa && m.criadoEm.getTime() >= limite
+  );
+}
+
+// Eco do app WhatsApp Business (Coexistência): o humano assumiu. Conversa
+// aberta para a IA passa a "aguardando_humano"; nos demais estados nada muda.
+// Devolve o novo estado, ou null se não muda.
+export function estadoAposEcoHumano(estadoAtual: string): string | null {
+  return estadoAtual === "aberta" ? ESTADO_AGUARDANDO_HUMANO : null;
+}
+
 interface MensagemHistorico {
   direcao: string; // entrada | saida
   texto: string;

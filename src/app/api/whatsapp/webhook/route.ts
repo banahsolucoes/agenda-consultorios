@@ -2,12 +2,19 @@ import crypto from "node:crypto";
 import { NextRequest, NextResponse, after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { responderMensagemWhatsapp } from "@/lib/ia/responderWhatsapp";
-import { responderMensagemLead } from "@/lib/ia/responderLead";
-import { iaLeadHabilitada, motivoParaNaoResponder } from "@/lib/ia/leadRegras";
+import { consultarHumanoRecente, responderMensagemLead } from "@/lib/ia/responderLead";
+import {
+  estadoAposEcoHumano,
+  iaLeadHabilitada,
+  motivoBloqueioCanalLead,
+  motivoParaNaoResponder,
+  somenteTesteCanalLead,
+} from "@/lib/ia/leadRegras";
 import { normalizarTelefoneE164 } from "@/lib/whatsapp/telefone";
 import {
   classificarCanal,
   decidirModo,
+  ehNumeroTesteLead,
   parseNumerosTeste,
   type CanalWhatsAppResolvido,
   type ModoAtendimento,
@@ -265,6 +272,22 @@ async function processarMensagensLead(
     return;
   }
 
+  // Travas do canal do consultório (§10.15): paciente cadastrado, humano nas
+  // últimas 24h e WHATSAPP_LEAD_CANAL_SOMENTE_TESTE. A mensagem já está
+  // gravada; só não chama a IA e não notifica ninguém.
+  if (canal.tipo === "LEAD") {
+    const bloqueio = motivoBloqueioCanalLead({
+      ehPacienteCadastrado: (await buscarPacientePorTelefone(clinicaId, telefone)) !== null,
+      houveHumanoRecente: await consultarHumanoRecente(conversa.id),
+      somenteTeste: somenteTesteCanalLead(process.env),
+      ehNumeroTeste: ehNumeroTesteLead(telefone, parseNumerosTeste(process.env.WHATSAPP_LEAD_TESTE_NUMEROS)),
+    });
+    if (bloqueio) {
+      console.log("[lead] IA não agendada", { conversaId: conversa.id, motivo: bloqueio });
+      return;
+    }
+  }
+
   const conversaId = conversa.id;
   after(() =>
     responderMensagemLead({
@@ -278,6 +301,72 @@ async function processarMensagensLead(
   );
 }
 
+// Coexistência (§10.15): campo "smb_message_echoes" = mensagens que o humano
+// mandou pelo app WhatsApp Business do celular. Cada eco vira saída humana
+// (respondidaPorIa false) na conversa LEAD daquele canal e telefone (criada se
+// não existir), com idempotência por wamid. Se a conversa estava aberta para a
+// IA, passa a aguardando_humano. Não notifica ninguém.
+async function processarEcosCoexistencia(canal: Extract<CanalWhatsAppResolvido, { tipo: "LEAD" }>, ecos: any[]) {
+  const porTelefone = new Map<string, any[]>();
+  for (const eco of ecos) {
+    const telefone: string | undefined = eco?.to;
+    if (!telefone) continue;
+    porTelefone.set(telefone, [...(porTelefone.get(telefone) ?? []), eco]);
+  }
+
+  for (const [telefone, lista] of porTelefone) {
+    const novos = [];
+    for (const eco of lista) {
+      if (eco.id && (await prisma.mensagemWhatsapp.findUnique({ where: { wamid: eco.id } }))) continue;
+      novos.push(eco);
+    }
+    if (novos.length === 0) continue;
+
+    const chave = { clinicaId: canal.clinicaId, telefone, modo: "LEAD", canalWhatsAppId: canal.canalId };
+    const agora = new Date();
+    let conversa = await prisma.conversaWhatsapp.findFirst({ where: chave });
+    if (!conversa) {
+      conversa = await prisma.conversaWhatsapp.create({
+        data: {
+          ...chave,
+          pacienteId: await buscarPacientePorTelefone(canal.clinicaId, telefone),
+          janelaAbertaAte: null, // a janela de 24h só abre com mensagem do contato
+          ultimaMensagemEm: agora,
+        },
+      });
+    } else {
+      await prisma.conversaWhatsapp.update({ where: { id: conversa.id }, data: { ultimaMensagemEm: agora } });
+    }
+
+    for (const eco of novos) {
+      await prisma.mensagemWhatsapp.create({
+        data: {
+          conversaId: conversa.id,
+          direcao: "saida",
+          texto: extrairTextoMensagem(eco),
+          tipo: eco.type ?? "desconhecido",
+          respondidaPorIa: false,
+          wamid: eco.id ?? null,
+        },
+      });
+    }
+
+    const novoEstado = estadoAposEcoHumano(conversa.estado);
+    if (novoEstado) {
+      await prisma.conversaWhatsapp.updateMany({
+        where: { id: conversa.id, estado: conversa.estado },
+        data: { estado: novoEstado },
+      });
+    }
+    console.log("[lead] eco do app gravado", { conversaId: conversa.id, ecos: novos.length, novoEstado });
+  }
+}
+
+// Campos tratados. Sem `field` no payload = "messages" (comportamento antigo).
+// Qualquer outro campo (ex.: smb_app_state_sync, history da Coexistência) só é
+// logado (sem conteúdo, que pode ter dados de contatos) e responde 200.
+const CAMPOS_PROCESSADOS = new Set(["messages", "smb_message_echoes"]);
+
 export async function POST(req: NextRequest) {
   const corpoBruto = await req.text();
 
@@ -288,15 +377,32 @@ export async function POST(req: NextRequest) {
 
   try {
     const payload = JSON.parse(corpoBruto);
-    const value = payload?.entry?.[0]?.changes?.[0]?.value;
+    const change = payload?.entry?.[0]?.changes?.[0];
+    const campo: string = change?.field ?? "messages";
+    const value = change?.value;
 
     // Roteamento por número: sem metadata → canal AGENDA (comportamento antigo).
     const phoneNumberId: string | undefined = value?.metadata?.phone_number_id;
+
+    if (!CAMPOS_PROCESSADOS.has(campo)) {
+      console.log("[whatsapp-webhook] campo não processado", { campo, phoneNumberId });
+      return NextResponse.json({ ok: true }, { status: 200 });
+    }
+
     const canal: CanalWhatsAppResolvido | null = phoneNumberId
       ? await resolverCanal(phoneNumberId)
       : { tipo: "AGENDA" };
     if (!canal) {
       console.log("[whatsapp-webhook] canal desconhecido ou inativo", { phoneNumberId });
+      return NextResponse.json({ ok: true }, { status: 200 });
+    }
+
+    if (campo === "smb_message_echoes") {
+      if (canal.tipo === "LEAD") {
+        await processarEcosCoexistencia(canal, value?.message_echoes ?? []);
+      } else {
+        console.log("[whatsapp-webhook] eco fora de canal LEAD, ignorado", { phoneNumberId });
+      }
       return NextResponse.json({ ok: true }, { status: 200 });
     }
 

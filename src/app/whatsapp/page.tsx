@@ -8,6 +8,7 @@ interface Conversa {
   id: string;
   telefone: string;
   estado: string;
+  canalRotulo?: string; // "Agenda" | "Consultório" | "Lead (teste)"
   janelaAbertaAte: string | null;
   pacienteNome: string | null;
   ultimaMensagemEm: string;
@@ -286,6 +287,11 @@ export default function WhatsappInboxPage() {
                         {estado.texto}
                       </span>
                     </div>
+                    {c.canalRotulo && (
+                      <span className="mt-1 inline-block rounded border border-border px-1.5 py-0.5 text-[10px] text-muted">
+                        {c.canalRotulo}
+                      </span>
+                    )}
                     {c.ultimaMensagem && (
                       <p className="mt-1 truncate text-xs text-muted">
                         {c.ultimaMensagem.direcao === "saida" ? "Você: " : ""}

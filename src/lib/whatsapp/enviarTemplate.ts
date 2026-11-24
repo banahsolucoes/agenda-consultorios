@@ -95,11 +95,15 @@ export async function enviarConfirmacaoAgenda(
 
   try {
     const agora = new Date();
-    // Só a conversa AGENDA do número da agenda (§10.13). Mesmo com canal LEAD
-    // informado no envio, o histórico deste template continua sendo AGENDA:
-    // confirmação de sessão é sempre fluxo de agenda.
+    // Sem canal: conversa AGENDA do número da agenda (§10.13). Com canal LEAD
+    // (só o inbox passa canal, ao responder conversa de um CanalWhatsApp,
+    // §10.15): grava na conversa LEAD desse canal, que é onde a mensagem saiu.
+    const chave =
+      canal?.tipo === "LEAD"
+        ? { modo: "LEAD", canalWhatsAppId: canal.canalId }
+        : { modo: "AGENDA", canalWhatsAppId: null };
     let conversa = await prisma.conversaWhatsapp.findFirst({
-      where: { clinicaId, telefone: telefoneE164, modo: "AGENDA", canalWhatsAppId: null },
+      where: { clinicaId, telefone: telefoneE164, ...chave },
     });
 
     if (!conversa) {
@@ -110,8 +114,7 @@ export async function enviarConfirmacaoAgenda(
           telefone: telefoneE164,
           janelaAbertaAte: new Date(agora.getTime() + JANELA_24H_MS),
           ultimaMensagemEm: agora,
-          modo: "AGENDA",
-          canalWhatsAppId: null,
+          ...chave,
         },
       });
     } else {

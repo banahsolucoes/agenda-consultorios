@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  canalDeEnvioDaConversa,
   classificarCanal,
   credenciaisEnvio,
   decidirModo,
   ehNumeroTesteLead,
   parseNumerosTeste,
+  rotuloCanalConversa,
   type RegistroCanalWhatsApp,
 } from "./canal";
 
@@ -107,5 +109,30 @@ describe("credenciaisEnvio", () => {
     vi.stubEnv("WHATSAPP_ACCESS_TOKEN", "tok-env");
     const lead = classificarCanal("999", ENV_PNID, registro())!;
     expect(credenciaisEnvio(lead)).toEqual({ phoneNumberId: "999", accessToken: "tok-canal" });
+  });
+});
+
+describe("canalDeEnvioDaConversa (inbox)", () => {
+  it("conversa sem canal → número da agenda", () => {
+    expect(canalDeEnvioDaConversa(null)).toEqual({ tipo: "AGENDA" });
+  });
+  it("conversa de CanalWhatsApp → credenciais do próprio canal, mesmo inativo", () => {
+    const canal = canalDeEnvioDaConversa(registro({ ativo: false }));
+    expect(canal).toEqual({
+      tipo: "LEAD",
+      canalId: "canal1",
+      clinicaId: "clin1",
+      phoneNumberId: "999",
+      accessToken: "tok-canal",
+    });
+    expect(credenciaisEnvio(canal)).toEqual({ phoneNumberId: "999", accessToken: "tok-canal" });
+  });
+});
+
+describe("rotuloCanalConversa", () => {
+  it("selo por modo/canal", () => {
+    expect(rotuloCanalConversa({ modo: "AGENDA", canalWhatsAppId: null })).toBe("Agenda");
+    expect(rotuloCanalConversa({ modo: "LEAD", canalWhatsAppId: "canal1" })).toBe("Consultório");
+    expect(rotuloCanalConversa({ modo: "LEAD", canalWhatsAppId: null })).toBe("Lead (teste)");
   });
 });

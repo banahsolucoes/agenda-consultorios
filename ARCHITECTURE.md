@@ -316,7 +316,7 @@ Migration `20260724110000_add_whatsapp_conversas_mensagens` aplicada manualmente
 
 ### 10.4 Variáveis de ambiente
 
-`WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_LEAD_TESTE_NUMEROS` (2026-11-06, §10.13), `WHATSAPP_IA_LEAD_ATIVA` e `APP_URL` (2026-11-06, §10.14) — chaves em `.env.example` (sem valores), `.env` real segue fora do controle de versão. Configuradas também em produção via `vercel env add ... production` (não sincronizadas automaticamente do `.env` — mesmo padrão do `CRON_SECRET`).
+`WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_LEAD_TESTE_NUMEROS` (2026-11-06, §10.13), `WHATSAPP_IA_LEAD_ATIVA` e `APP_URL` (2026-11-06, §10.14), `WHATSAPP_LEAD_CANAL_SOMENTE_TESTE` (2026-11-24, §10.15) — chaves em `.env.example` (sem valores), `.env` real segue fora do controle de versão. Configuradas também em produção via `vercel env add ... production` (não sincronizadas automaticamente do `.env` — mesmo padrão do `CRON_SECRET`).
 
 ### 10.5 Envio de saída — lembrete de confirmação (2026-07-24)
 
@@ -430,7 +430,7 @@ Dois modos de atendimento convivem no mesmo webhook:
 | Webhook, canal LEAD | `... + modo LEAD + canalWhatsAppId = CanalWhatsApp.id` |
 | `enviarConfirmacaoAgenda`, cron (mensagem do dia), `POST /api/whatsapp/conversas` | só `modo AGENDA + canalWhatsAppId null` (buscam e criam assim) |
 
-Pontos ainda não tratados (fora do escopo deste bloco): o inbox (`GET /api/whatsapp/conversas`) lista conversas dos dois modos sem distinção visual, e `POST .../enviar` e `.../template` sempre enviam pelo número da agenda, mesmo numa conversa LEAD de um `CanalWhatsApp`. O filtro `CLINICA_TEM_WHATSAPP_CONFIGURADO` (§9) também conta conversas LEAD.
+Pontos ainda não tratados (fora do escopo deste bloco): ~~o inbox lista conversas dos dois modos sem distinção visual, e `POST .../enviar` e `.../template` sempre enviam pelo número da agenda~~ (resolvidos em 2026-11-24, §10.15). O filtro `CLINICA_TEM_WHATSAPP_CONFIGURADO` (§9) também conta conversas LEAD.
 
 **Não alterado**: lógica de confirmação, crons, templates, inbox, `getProvider()`. `/subscribed_apps` continua não sendo chamado para canais do Embedded Signup (§10.12), então na prática só chega mensagem de canal LEAD quando o webhook desse número for ligado.
 
@@ -491,6 +491,46 @@ Por isso o webhook exporta `maxDuration = 150` (era 60, que não cabia mais). **
 **Mídia kit**: `public/midia-kit-pamela-rachid.pdf`, servido estático. O `proxy.ts` só intercepta `/api/*`, então a Meta baixa o PDF sem autenticação.
 
 **Reiniciar a conversa de teste** (`scripts/reiniciar-teste-lead.mjs`, 2026-11-06): `node --env-file=.env scripts/reiniciar-teste-lead.mjs 5511993944786` apaga as `ConversaWhatsapp` com `modo = 'LEAD'` daquele telefone (qualquer canal) e as `MensagemWhatsapp` delas, numa transação, para o próximo "oi" começar o roteiro do zero (e destravar uma conversa que ficou `aguardando_humano`/`fechada`). Nunca toca em conversas `AGENDA` (o filtro `modo = 'LEAD'` está também nos próprios `DELETE`). Só aceita telefones de `WHATSAPP_LEAD_TESTE_NUMEROS`; como essa env normalmente não está no `.env` local, ela pode vir antes do comando (`WHATSAPP_LEAD_TESTE_NUMEROS=5511993944786 node ...`) ou como argumento (`... 5511993944786 WHATSAPP_LEAD_TESTE_NUMEROS=5511993944786`, útil no PowerShell). Telefone fora da lista, ou env ausente, aborta sem alterar nada. Usa a mesma `normalizarTelefoneE164` do projeto, importando `src/lib/whatsapp/telefone.ts` direto (type stripping do Node 22.18+; o aviso `MODULE_TYPELESS_PACKAGE_JSON` que o Node imprime é inofensivo). Mostra conversas e mensagens que vão sair antes de apagar, o total apagado depois e as conversas que restam no telefone por modo.
+
+### 10.15 Canal do consultório em Coexistência — ativação com travas (2026-11-24)
+
+Prepara a ativação do número do consultório conectado pelo Embedded Signup (§10.12) em modo LEAD. Canal em produção: `phoneNumberId 104795336055685`, `wabaId 107624545770213`, criado com `ativo = false`. **Nada é ligado pelo código**: os dois scripts abaixo são rodados à mão, nessa ordem, quando for a hora.
+
+**Scripts**
+
+| Script | O que faz |
+|---|---|
+| `node --env-file=.env scripts/assinar-webhook-canal.mjs <phoneNumberId>` | Lê o `CanalWhatsApp` no banco, faz `POST /{wabaId}/subscribed_apps` com o `accessToken` do próprio canal e depois `GET` do mesmo endpoint para conferir. Imprime só status/erro da Meta e a lista de apps, nunca o token. Não muda `ativo`. |
+| `node --env-file=.env scripts/ativar-canal.mjs <phoneNumberId> <true\|false>` | Liga/desliga `CanalWhatsApp.ativo`, mostrando o canal antes e depois. Não lê o token. |
+
+Depois do `subscribed_apps`, com o canal ainda inativo, o webhook loga `canal desconhecido ou inativo` e responde 200 sem gravar nada. Para receber ecos, o campo `smb_message_echoes` precisa estar assinado na configuração de webhook do app na Meta (painel do app, fora do código).
+
+**Campos do webhook** (`POST /api/whatsapp/webhook`, lê `entry[0].changes[0].field`; sem `field` = `messages`, como antes):
+
+| Campo | Tratamento |
+|---|---|
+| `messages` | Igual a antes (§10.13/§10.14), com as travas abaixo no canal LEAD |
+| `smb_message_echoes` | Mensagens que o humano mandou pelo app WhatsApp Business do celular. Só em canal LEAD (em canal AGENDA: log e 200). `processarEcosCoexistencia` agrupa por `to` (telefone do contato), busca/cria a conversa `LEAD` + `canalWhatsAppId` do canal (na criação, `pacienteId` pela mesma busca por telefone e `janelaAbertaAte: null`, porque a janela só abre com mensagem do contato) e grava cada eco como `MensagemWhatsapp` `saida`, `respondidaPorIa: false`, `tipo` = tipo da Meta, texto por `extrairTextoMensagem`. Idempotência por `wamid` (pula se já existe). Se gravou algo e a conversa estava `aberta`, passa para `aguardando_humano` (`estadoAposEcoHumano` + `updateMany` condicional). Não notifica ninguém. |
+| qualquer outro (`smb_app_state_sync`, `history`, ...) | Log `[whatsapp-webhook] campo não processado` só com o nome do campo e o `phone_number_id` (o conteúdo pode ter dados de contatos) e 200. Checado antes da resolução do canal |
+
+**Travas da IA no canal LEAD** (só conversa de `CanalWhatsApp`; número de teste no canal da agenda continua como antes). Rodam em `processarMensagensLead`, depois da checagem antecipada de flag/estado e antes do `after()`. Regra pura `motivoBloqueioCanalLead` (`leadRegras.ts`), nesta ordem; em todos os casos a mensagem já está gravada, a IA não é chamada e ninguém é notificado (log `[lead] IA não agendada` com o motivo):
+
+1. `paciente_cadastrado`: o remetente é paciente da clínica, pela mesma `buscarPacientePorTelefone` do modo AGENDA (telefone normalizado). **Números de `WHATSAPP_LEAD_TESTE_NUMEROS` ignoram esta regra** (o número de teste costuma ser paciente cadastrado); as regras 2 e 3 continuam valendo para eles.
+2. `humano_recente`: há `MensagemWhatsapp` `saida` com `respondidaPorIa: false` (eco do app, envio ou template pelo inbox) nas últimas 24h (`consultarHumanoRecente` em `responderLead.ts` + `houveMensagemHumanaRecente`). Também é reconferido em `responderLead` depois da chamada da IA, antes de enviar, porque o envio pelo inbox não muda o estado.
+3. `somente_teste`: `WHATSAPP_LEAD_CANAL_SOMENTE_TESTE` diferente de `"false"` (ausente = `true`, `somenteTesteCanalLead`) e remetente fora de `WHATSAPP_LEAD_TESTE_NUMEROS`.
+
+As flags de sempre continuam valendo antes disso (`WHATSAPP_IA_LEAD_ATIVA`, `WHATSAPP_IA_ATIVA`, estado `aguardando_humano`/`fechada`).
+
+**Inbox**
+
+- `POST .../enviar` e `POST .../template` resolvem o canal pela conversa (`canalDeEnvio`, `src/lib/whatsapp/canalConversa.ts` → `canalDeEnvioDaConversa` em `canal.ts`): conversa com `canalWhatsAppId` sai pelo `phoneNumberId`/`accessToken` desse canal, **independente de `ativo`** (`ativo` liga o webhook, não a resposta humana); sem canal, pelo número da agenda.
+- `enviarConfirmacaoAgenda` com canal LEAD grava o template na conversa LEAD daquele canal (antes gravava sempre na AGENDA). Sem canal, nada muda (cron). O template `confirmacao_agenda` precisa estar aprovado na WABA do canal, senão a Meta recusa e a rota devolve 502 com a mensagem dela.
+- `GET /api/whatsapp/conversas` devolve `canalRotulo` (`rotuloCanalConversa`): "Consultório" (tem `canalWhatsAppId`), "Lead (teste)" (LEAD no número da agenda) ou "Agenda". O inbox mostra o selo abaixo do nome.
+- Envio pelo inbox numa conversa do canal continua tirando o estado de `aguardando_humano` para `aberta` (§10.9); a IA fica calada pelas 24h seguintes pela trava 2.
+
+**Limitações conhecidas**: o telefone do eco (`to`) é casado com a conversa por igualdade exata com o `from` das mensagens recebidas; se a Meta mandar formatos diferentes para o mesmo contato (ex.: com e sem o nono dígito), o eco cai numa conversa separada. Só `entry[0].changes[0]` é lido, como no resto do webhook.
+
+**Testes**: `leadRegras.test.ts` (eco → `aguardando_humano`, paciente cadastrado, humano nas últimas 24h, somente teste e default da env) e `canal.test.ts` (canal de envio do inbox, selo).
 
 ## 11. Módulo Mentoria
 

@@ -8,10 +8,12 @@ import {
   ESTADO_AGUARDANDO_HUMANO,
   ESTADO_ENCERRADA,
   HISTORICO_MAX_MENSAGENS,
+  JANELA_HUMANO_RECENTE_MS,
   MAX_RESPOSTAS_IA_POR_CONVERSA,
   RESUMO_LIMITE_IA,
   SAIDA_LEAD_SCHEMA,
   contarRespostasIa,
+  houveMensagemHumanaRecente,
   iaLeadHabilitada,
   montarContexto,
   montarHistorico,
@@ -85,6 +87,22 @@ export async function responderMensagemLead(params: ResponderLeadParams): Promis
   } catch (erro) {
     console.error(`[lead ia] falha inesperada (conversa ${params.conversaId}):`, mensagemDeErro(erro));
   }
+}
+
+// Houve mensagem humana (eco do app ou envio pelo inbox) nas últimas 24h?
+// Usada pelo webhook antes de agendar a IA e aqui antes de enviar (canal LEAD).
+export async function consultarHumanoRecente(conversaId: string, agora = new Date()): Promise<boolean> {
+  const recentes = await prisma.mensagemWhatsapp.findMany({
+    where: {
+      conversaId,
+      direcao: "saida",
+      respondidaPorIa: false,
+      criadoEm: { gte: new Date(agora.getTime() - JANELA_HUMANO_RECENTE_MS) },
+    },
+    select: { direcao: true, respondidaPorIa: true, criadoEm: true },
+    take: 1,
+  });
+  return houveMensagemHumanaRecente(recentes, agora);
 }
 
 async function estadoAtual(conversaId: string) {
@@ -186,6 +204,12 @@ async function responder(params: ResponderLeadParams): Promise<void> {
   const depois = await estadoAtual(conversaId);
   if (!depois || depois.estado === ESTADO_AGUARDANDO_HUMANO || depois.estado === ESTADO_ENCERRADA) {
     console.log("[lead ia] conversa mudou de estado durante a chamada, nada enviado", { conversaId });
+    return;
+  }
+  // Canal do consultório: humano pode ter respondido pelo inbox durante a
+  // chamada (o envio pelo inbox não muda o estado para aguardando_humano).
+  if (canal.tipo === "LEAD" && (await consultarHumanoRecente(conversaId))) {
+    console.log("[lead ia] humano respondeu durante a chamada, nada enviado", { conversaId });
     return;
   }
 

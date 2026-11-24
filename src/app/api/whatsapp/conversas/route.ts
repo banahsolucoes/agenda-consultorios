@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getUsuarioLogado } from "@/lib/auth";
 import { pode } from "@/lib/permissoes";
 import { normalizarTelefoneE164 } from "@/lib/whatsapp/telefone";
+import { rotuloCanalConversa } from "@/lib/whatsapp/canal";
 
 // GET /api/whatsapp/conversas — lista as conversas da clínica logada, mais
 // recentes primeiro, com nome do paciente (quando vinculado) e a última
@@ -28,6 +29,7 @@ export async function GET() {
       id: c.id,
       telefone: c.telefone,
       estado: c.estado,
+      canalRotulo: rotuloCanalConversa(c),
       janelaAbertaAte: c.janelaAbertaAte,
       pacienteNome: c.paciente?.nome ?? null,
       ultimaMensagemEm: c.ultimaMensagemEm,
