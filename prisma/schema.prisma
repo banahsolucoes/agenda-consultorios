@@ -329,6 +329,9 @@ model Agendamento {
   confirmada                Boolean                   @default(false)
   arquivada                 Boolean                   @default(false)
   lembreteWhatsappEnviadoEm DateTime?
+  // Aviso de 30 min antes pelo número do consultório (§10.16): marcado no
+  // envio, nunca resetado. null = ainda não enviado.
+  lembrete30EnviadoEm       DateTime?
   criadoEm                  DateTime                  @default(now())
   updatedAt                 DateTime                  @default(now()) @updatedAt
 

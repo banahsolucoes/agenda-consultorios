@@ -316,7 +316,7 @@ Migration `20260724110000_add_whatsapp_conversas_mensagens` aplicada manualmente
 
 ### 10.4 Variáveis de ambiente
 
-`WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_LEAD_TESTE_NUMEROS` (2026-11-06, §10.13), `WHATSAPP_IA_LEAD_ATIVA` e `APP_URL` (2026-11-06, §10.14), `WHATSAPP_LEAD_CANAL_SOMENTE_TESTE` (2026-11-24, §10.15) — chaves em `.env.example` (sem valores), `.env` real segue fora do controle de versão. Configuradas também em produção via `vercel env add ... production` (não sincronizadas automaticamente do `.env` — mesmo padrão do `CRON_SECRET`).
+`WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_LEAD_TESTE_NUMEROS` (2026-11-06, §10.13), `WHATSAPP_IA_LEAD_ATIVA` e `APP_URL` (2026-11-06, §10.14), `WHATSAPP_LEAD_CANAL_SOMENTE_TESTE` (2026-11-24, §10.15), `WHATSAPP_LEMBRETE_30MIN_ATIVO` e `WHATSAPP_LEMBRETE_30MIN_SOMENTE_TESTE` (2026-11-26, §10.16) — chaves em `.env.example` (sem valores), `.env` real segue fora do controle de versão. Configuradas também em produção via `vercel env add ... production` (não sincronizadas automaticamente do `.env` — mesmo padrão do `CRON_SECRET`).
 
 ### 10.5 Envio de saída — lembrete de confirmação (2026-07-24)
 
@@ -429,6 +429,7 @@ Dois modos de atendimento convivem no mesmo webhook:
 | Webhook, número de teste no canal AGENDA | `... + modo LEAD + canalWhatsAppId null` |
 | Webhook, canal LEAD | `... + modo LEAD + canalWhatsAppId = CanalWhatsApp.id` |
 | `enviarConfirmacaoAgenda`, cron (mensagem do dia), `POST /api/whatsapp/conversas` | só `modo AGENDA + canalWhatsAppId null` (buscam e criam assim) |
+| Aviso de 30 min (§10.16) | `modo AGENDA + canalWhatsAppId` do canal do consultório |
 
 Pontos ainda não tratados (fora do escopo deste bloco): ~~o inbox lista conversas dos dois modos sem distinção visual, e `POST .../enviar` e `.../template` sempre enviam pelo número da agenda~~ (resolvidos em 2026-11-24, §10.15). O filtro `CLINICA_TEM_WHATSAPP_CONFIGURADO` (§9) também conta conversas LEAD.
 
@@ -515,22 +516,55 @@ Depois do `subscribed_apps`, com o canal ainda inativo, o webhook loga `canal de
 
 **Travas da IA no canal LEAD** (só conversa de `CanalWhatsApp`; número de teste no canal da agenda continua como antes). Rodam em `processarMensagensLead`, depois da checagem antecipada de flag/estado e antes do `after()`. Regra pura `motivoBloqueioCanalLead` (`leadRegras.ts`), nesta ordem; em todos os casos a mensagem já está gravada, a IA não é chamada e ninguém é notificado (log `[lead] IA não agendada` com o motivo):
 
-1. `paciente_cadastrado`: o remetente é paciente da clínica, pela mesma `buscarPacientePorTelefone` do modo AGENDA (telefone normalizado). **Números de `WHATSAPP_LEAD_TESTE_NUMEROS` ignoram esta regra** (o número de teste costuma ser paciente cadastrado); as regras 2 e 3 continuam valendo para eles.
-2. `humano_recente`: há `MensagemWhatsapp` `saida` com `respondidaPorIa: false` (eco do app, envio ou template pelo inbox) nas últimas 24h (`consultarHumanoRecente` em `responderLead.ts` + `houveMensagemHumanaRecente`). Também é reconferido em `responderLead` depois da chamada da IA, antes de enviar, porque o envio pelo inbox não muda o estado.
-3. `somente_teste`: `WHATSAPP_LEAD_CANAL_SOMENTE_TESTE` diferente de `"false"` (ausente = `true`, `somenteTesteCanalLead`) e remetente fora de `WHATSAPP_LEAD_TESTE_NUMEROS`.
+1. `paciente_cadastrado`: o remetente é paciente da clínica, pela mesma `buscarPacientePorTelefone` do modo AGENDA (telefone normalizado). **Números de `WHATSAPP_LEAD_TESTE_NUMEROS` ignoram esta regra** (o número de teste costuma ser paciente cadastrado); as demais continuam valendo para eles.
+2. `lembrete_30min_recente` (2026-11-26, §10.16): há `MensagemWhatsapp` `tipo = "lembrete_30min"` nas últimas 24h numa conversa `AGENDA` desse canal com o mesmo telefone (exato ou normalizado) — `houveLembrete30minRecente` em `lembrete30minEnvio.ts`. Vale também para número de teste: quem responde ao aviso é paciente.
+3. `humano_recente`: há `MensagemWhatsapp` `saida` com `respondidaPorIa: false` (eco do app, envio ou template pelo inbox) nas últimas 24h (`consultarHumanoRecente` em `responderLead.ts` + `houveMensagemHumanaRecente`). Também é reconferido em `responderLead` depois da chamada da IA, antes de enviar, porque o envio pelo inbox não muda o estado.
+4. `somente_teste`: `WHATSAPP_LEAD_CANAL_SOMENTE_TESTE` diferente de `"false"` (ausente = `true`, `somenteTesteCanalLead`) e remetente fora de `WHATSAPP_LEAD_TESTE_NUMEROS`.
 
 As flags de sempre continuam valendo antes disso (`WHATSAPP_IA_LEAD_ATIVA`, `WHATSAPP_IA_ATIVA`, estado `aguardando_humano`/`fechada`).
 
 **Inbox**
 
 - `POST .../enviar` e `POST .../template` resolvem o canal pela conversa (`canalDeEnvio`, `src/lib/whatsapp/canalConversa.ts` → `canalDeEnvioDaConversa` em `canal.ts`): conversa com `canalWhatsAppId` sai pelo `phoneNumberId`/`accessToken` desse canal, **independente de `ativo`** (`ativo` liga o webhook, não a resposta humana); sem canal, pelo número da agenda.
-- `enviarConfirmacaoAgenda` com canal LEAD grava o template na conversa LEAD daquele canal (antes gravava sempre na AGENDA). Sem canal, nada muda (cron). O template `confirmacao_agenda` precisa estar aprovado na WABA do canal, senão a Meta recusa e a rota devolve 502 com a mensagem dela.
-- `GET /api/whatsapp/conversas` devolve `canalRotulo` (`rotuloCanalConversa`): "Consultório" (tem `canalWhatsAppId`), "Lead (teste)" (LEAD no número da agenda) ou "Agenda". O inbox mostra o selo abaixo do nome.
+- `enviarConfirmacaoAgenda` com canal LEAD grava o template na conversa daquele canal no `modo` recebido (default LEAD; desde 2026-11-26 o inbox passa o `modo` da própria conversa, porque o canal do consultório passou a ter também conversa AGENDA, §10.16). Sem canal, nada muda (cron). O template `confirmacao_agenda` precisa estar aprovado na WABA do canal, senão a Meta recusa e a rota devolve 502 com a mensagem dela.
+- `GET /api/whatsapp/conversas` devolve `canalRotulo` (`rotuloCanalConversa`): "Consultório" (tem `canalWhatsAppId`, modo LEAD), "Consultório (avisos)" (tem `canalWhatsAppId`, modo AGENDA — §10.16), "Lead (teste)" (LEAD no número da agenda) ou "Agenda". O inbox mostra o selo abaixo do nome.
 - Envio pelo inbox numa conversa do canal continua tirando o estado de `aguardando_humano` para `aberta` (§10.9); a IA fica calada pelas 24h seguintes pela trava 2.
 
 **Limitações conhecidas**: o telefone do eco (`to`) é casado com a conversa por igualdade exata com o `from` das mensagens recebidas; se a Meta mandar formatos diferentes para o mesmo contato (ex.: com e sem o nono dígito), o eco cai numa conversa separada. Só `entry[0].changes[0]` é lido, como no resto do webhook.
 
 **Testes**: `leadRegras.test.ts` (eco → `aguardando_humano`, paciente cadastrado, humano nas últimas 24h, somente teste e default da env) e `canal.test.ts` (canal de envio do inbox, selo).
+
+### 10.16 Aviso de 30 minutos antes da sessão — número do consultório (2026-11-26)
+
+Aviso automático com o horário da sessão, ~30 min antes, **sempre pelo `CanalWhatsApp` do consultório** (`phoneNumberId 104795336055685`, constante `PHONE_NUMBER_ID_CONSULTORIO`), nunca pelo número da agenda. Não depende de `CanalWhatsApp.ativo` (que liga o webhook, §10.15).
+
+**Arquivos**
+
+| Arquivo | Papel |
+|---|---|
+| `src/lib/whatsapp/lembrete30min.ts` | Regras puras (testadas em `lembrete30min.test.ts`): flags, janela 20–35 min, elegibilidade, modalidade, textos, livre × modelo, filtro de teste, janela do telefone |
+| `src/lib/whatsapp/lembrete30minEnvio.ts` | `processarLembretes30min()` (banco + envio, testada com mocks em `lembrete30minEnvio.test.ts`) e `houveLembrete30minRecente()` (trava do modo LEAD) |
+| `src/app/api/cron/whatsapp-lembrete-30min/route.ts` | `GET`, protegida por `x-cron-secret` = `CRON_SECRET` (mesmo padrão de `/api/cron/sincronizacao`) |
+| `src/lib/whatsapp/enviarMensagem.ts` | Nova `enviarTemplateCorpo(telefone, nome, parametrosCorpo, canal?)`: modelo `pt_BR` com parâmetros só no corpo, via `postarMensagem` (mesmo log sem token) |
+| `.github/workflows/sincronizacao.yml` | Segundo passo, `if: always()`, chama a rota a cada 10 min (mesmo `schedule` da fila). **Não está em `vercel.json`** (Hobby: 2 crons diários, ocupados) |
+
+**Elegibilidade** (query + `motivoInelegivelLembrete30min`): `clinicaId` do canal, `inicio` entre agora+20min e agora+35min (inclusivos), `status = AGENDADA` (exclui `CANCELADA` e `REAGENDADA`), `confirmada = true`, `arquivada = false`, `lembrete30EnviadoEm = null`, `pacienteId` preenchido (exclui reunião de mentoria) e telefone válido por `normalizarTelefoneE164`.
+
+**Modalidade**: `TipoSessao.ehOnline` do agendamento; sem `tipoSessaoId` no agendamento, o `TipoSessao` do paciente; sem nenhum, pula (`modalidade_indefinida`).
+
+**Livre × modelo**: busca as `ConversaWhatsapp` do canal (qualquer modo — o paciente escreve numa conversa LEAD, §10.13) com `janelaAbertaAte > agora` e pega a maior janela do telefone normalizado (`janelaDoTelefone`). Aberta → `enviarMensagemLivre` com o texto do modelo (presencial ganha uma linha em branco e `https://share.google/AyYlKXu6Y0A9V4jk5` no fim). Fechada → `enviarTemplateCorpo` com `lembrete_sessao_online` ou `lembrete_sessao_presencial` (botão URL estático, sem componente de botão), `{{1}}` = `primeiroNome`, `{{2}}` = `formatarHoraSP` (HH:mm). Os textos ficam em `lembrete30min.ts` e precisam continuar idênticos aos modelos aprovados.
+
+**Idempotência**: migration `20261126120000_agendamento_lembrete_30min` (`ALTER TABLE "Agendamento" ADD COLUMN "lembrete30EnviadoEm" TIMESTAMP(3)`). Antes de enviar, reserva com `updateMany({ where: { id, lembrete30EnviadoEm: null } })`; `count = 0` → outra execução já pegou, pula. Erro da Meta (ou exceção) → a reserva é desfeita (`updateMany` condicionado ao mesmo timestamp) e o agendamento vai para `falhas`; o lote segue. Nunca é resetado depois de enviado.
+
+**Histórico**: grava em `ConversaWhatsapp` `modo AGENDA + canalWhatsAppId` do canal (criada se não existir, `pacienteId` do agendamento, `janelaAbertaAte` copiada da janela vista) como `MensagemWhatsapp` `saida`, `tipo = "lembrete_30min"`, `respondidaPorIa: false`, `wamid` da Meta. Selo no inbox: "Consultório (avisos)". Falha ao gravar depois do envio só gera log (o agendamento continua marcado).
+
+**Resposta do paciente**: entra pelo webhook do canal em conversa **LEAD** (§10.13), não na conversa do aviso. A IA do lead não responde: paciente cadastrado já era bloqueado (`paciente_cadastrado`, confirmado em `motivoBloqueioCanalLead`), mas número de teste ignora essa regra — por isso a nova trava `lembrete_30min_recente` (§10.15), que vale para todos. Com o canal `ativo = false`, o webhook não grava a resposta e nenhuma janela é vista como aberta (todo aviso sai por modelo).
+
+**Travas** (`flagsLembrete30min`): `WHATSAPP_LEMBRETE_30MIN_ATIVO` — só `"true"` liga (ausente = desligado; desligado não consulta o banco). `WHATSAPP_LEMBRETE_30MIN_SOMENTE_TESTE` — só `"false"` libera para todos (ausente = só números de `WHATSAPP_LEAD_TESTE_NUMEROS`); fora da lista, o agendamento é pulado **sem marcar**.
+
+**Resposta da rota**: `{ ok, ativo, somenteTeste, avaliados, enviados, enviadosLivre, enviadosTemplate, pulados[{agendamentoId, motivo}], falhas[{agendamentoId, erro}] }` — sem telefone nem nome (vai para o log do GitHub Actions). Erro de banco fora do laço → 200 com `ok: false` e log na Vercel, para não falhar o workflow.
+
+**Limitações**: (1) a janela tem 15 min de largura (20–35 min; era 25–35 até 2026-11-26) para um cron de 10 min: cada sessão cai em uma ou duas execuções (a segunda é barrada por `lembrete30EnviadoEm`), o que tolera até ~5 min de atraso do `schedule` do GitHub Actions. Atraso maior ou execução pulada (comum em horários cheios) ainda pode fazer a sessão sair da janela sem aviso — não há recuperação. Com a janela larga, o aviso pode chegar entre 20 e 35 min antes. (2) A detecção de janela aberta compara telefones normalizados; se a Meta mandar o contato num formato diferente do cadastro (ex.: sem o nono dígito), a janela não é vista e o aviso sai por modelo (pago, mas entregue). (3) Os modelos precisam estar aprovados na WABA do canal do consultório (`107624545770213`), senão a Meta recusa e o erro aparece em `falhas`.
 
 ## 11. Módulo Mentoria
 

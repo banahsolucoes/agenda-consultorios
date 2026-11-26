@@ -11,6 +11,7 @@ import {
   somenteTesteCanalLead,
 } from "@/lib/ia/leadRegras";
 import { normalizarTelefoneE164 } from "@/lib/whatsapp/telefone";
+import { houveLembrete30minRecente } from "@/lib/whatsapp/lembrete30minEnvio";
 import {
   classificarCanal,
   decidirModo,
@@ -272,8 +273,9 @@ async function processarMensagensLead(
     return;
   }
 
-  // Travas do canal do consultório (§10.15): paciente cadastrado, humano nas
-  // últimas 24h e WHATSAPP_LEAD_CANAL_SOMENTE_TESTE. A mensagem já está
+  // Travas do canal do consultório (§10.15): paciente cadastrado, aviso de 30
+  // min nas últimas 24h (§10.16), humano nas últimas 24h e
+  // WHATSAPP_LEAD_CANAL_SOMENTE_TESTE. A mensagem já está
   // gravada; só não chama a IA e não notifica ninguém.
   if (canal.tipo === "LEAD") {
     const bloqueio = motivoBloqueioCanalLead({
@@ -281,6 +283,7 @@ async function processarMensagensLead(
       houveHumanoRecente: await consultarHumanoRecente(conversa.id),
       somenteTeste: somenteTesteCanalLead(process.env),
       ehNumeroTeste: ehNumeroTesteLead(telefone, parseNumerosTeste(process.env.WHATSAPP_LEAD_TESTE_NUMEROS)),
+      houveLembrete30minRecente: await houveLembrete30minRecente(clinicaId, canal.canalId, telefone),
     });
     if (bloqueio) {
       console.log("[lead] IA não agendada", { conversaId: conversa.id, motivo: bloqueio });

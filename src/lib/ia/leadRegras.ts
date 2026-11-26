@@ -218,19 +218,28 @@ export function somenteTesteCanalLead(env: Record<string, string | undefined>): 
   return env.WHATSAPP_LEAD_CANAL_SOMENTE_TESTE !== "false";
 }
 
-export type MotivoBloqueioCanalLead = "paciente_cadastrado" | "humano_recente" | "somente_teste" | null;
+export type MotivoBloqueioCanalLead =
+  | "paciente_cadastrado"
+  | "lembrete_30min_recente"
+  | "humano_recente"
+  | "somente_teste"
+  | null;
 
 // Decide se a IA fica calada numa conversa do canal LEAD. A mensagem já foi
 // gravada; aqui só se decide se a IA é chamada. Nenhum desses casos notifica.
 // Número de teste (WHATSAPP_LEAD_TESTE_NUMEROS) ignora a regra de paciente
 // cadastrado (o número de teste costuma ser paciente); as demais valem.
+// Aviso de 30 min enviado pelo canal nas últimas 24h (§10.16) também cala a
+// IA, inclusive para número de teste: quem responde ao aviso é paciente.
 export function motivoBloqueioCanalLead(params: {
   ehPacienteCadastrado: boolean;
   houveHumanoRecente: boolean;
   somenteTeste: boolean;
   ehNumeroTeste: boolean;
+  houveLembrete30minRecente?: boolean;
 }): MotivoBloqueioCanalLead {
   if (params.ehPacienteCadastrado && !params.ehNumeroTeste) return "paciente_cadastrado";
+  if (params.houveLembrete30minRecente) return "lembrete_30min_recente";
   if (params.houveHumanoRecente) return "humano_recente";
   if (params.somenteTeste && !params.ehNumeroTeste) return "somente_teste";
   return null;

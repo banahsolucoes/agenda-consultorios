@@ -20,3 +20,19 @@ jobs:
             echo "Falha: resposta HTTP $status"
             exit 1
           fi
+
+      # Aviso de 30 min antes da sessão (ARCHITECTURE.md §10.16). Roda mesmo
+      # se o passo da fila falhar. Travas por env na Vercel
+      # (WHATSAPP_LEMBRETE_30MIN_ATIVO, default desligado).
+      - name: Chamar /api/cron/whatsapp-lembrete-30min
+        if: always()
+        run: |
+          status=$(curl -s -o /tmp/resposta-lembrete.json -w "%{http_code}" \
+            -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" \
+            https://banahdigital.vercel.app/api/cron/whatsapp-lembrete-30min)
+          echo "HTTP $status"
+          cat /tmp/resposta-lembrete.json
+          if [ "$status" != "200" ]; then
+            echo "Falha: resposta HTTP $status"
+            exit 1
+          fi

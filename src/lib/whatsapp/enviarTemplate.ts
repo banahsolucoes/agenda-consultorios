@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { normalizarTelefoneE164 } from "@/lib/whatsapp/telefone";
-import { credenciaisEnvio, type CanalWhatsAppResolvido } from "@/lib/whatsapp/canal";
+import { credenciaisEnvio, type CanalWhatsAppResolvido, type ModoAtendimento } from "@/lib/whatsapp/canal";
 
 const JANELA_24H_MS = 24 * 60 * 60 * 1000;
 const META_API_VERSION = "v25.0";
@@ -13,6 +13,9 @@ export interface EnviarConfirmacaoAgendaParams {
   data: string;
   hora: string;
   canal?: CanalWhatsAppResolvido; // opcional: sem canal = envs atuais (canal AGENDA)
+  // Só com canal LEAD: modo da conversa onde gravar (default LEAD). O canal do
+  // consultório também tem conversa AGENDA, a do aviso de 30 min (§10.16).
+  modo?: ModoAtendimento;
 }
 
 export interface EnviarConfirmacaoAgendaResultado {
@@ -30,7 +33,7 @@ export interface EnviarConfirmacaoAgendaResultado {
 export async function enviarConfirmacaoAgenda(
   params: EnviarConfirmacaoAgendaParams
 ): Promise<EnviarConfirmacaoAgendaResultado> {
-  const { clinicaId, pacienteId, telefone, nome, data, hora, canal } = params;
+  const { clinicaId, pacienteId, telefone, nome, data, hora, canal, modo } = params;
 
   const telefoneE164 = normalizarTelefoneE164(telefone);
   if (!telefoneE164) {
@@ -97,10 +100,11 @@ export async function enviarConfirmacaoAgenda(
     const agora = new Date();
     // Sem canal: conversa AGENDA do número da agenda (§10.13). Com canal LEAD
     // (só o inbox passa canal, ao responder conversa de um CanalWhatsApp,
-    // §10.15): grava na conversa LEAD desse canal, que é onde a mensagem saiu.
+    // §10.15): grava na conversa desse canal no modo pedido (default LEAD),
+    // que é onde a mensagem saiu.
     const chave =
       canal?.tipo === "LEAD"
-        ? { modo: "LEAD", canalWhatsAppId: canal.canalId }
+        ? { modo: modo ?? "LEAD", canalWhatsAppId: canal.canalId }
         : { modo: "AGENDA", canalWhatsAppId: null };
     let conversa = await prisma.conversaWhatsapp.findFirst({
       where: { clinicaId, telefone: telefoneE164, ...chave },

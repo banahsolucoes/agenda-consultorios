@@ -447,10 +447,25 @@ O número do consultório foi conectado pelo Embedded Signup (§11.5) e continua
 - **Quando a IA não responde no número do consultório** (a mensagem é sempre gravada; ninguém é avisado):
   - quem escreve é paciente cadastrado da clínica (mesmo critério de telefone do modo agenda), exceto os números de teste de `WHATSAPP_LEAD_TESTE_NUMEROS`, que podem ser pacientes e mesmo assim recebem resposta da IA;
   - alguém da equipe mandou mensagem nessa conversa (pelo celular ou pelo inbox) nas últimas 24 horas;
-  - modo "somente teste" ligado (`WHATSAPP_LEAD_CANAL_SOMENTE_TESTE`, ligado se ausente): a IA só responde aos números de `WHATSAPP_LEAD_TESTE_NUMEROS`.
-- **Inbox**: responder uma conversa do número do consultório sai pelo próprio número do consultório. Cada conversa tem um selo: "Agenda", "Consultório" ou "Lead (teste)".
+  - modo "somente teste" ligado (`WHATSAPP_LEAD_CANAL_SOMENTE_TESTE`, ligado se ausente): a IA só responde aos números de `WHATSAPP_LEAD_TESTE_NUMEROS`;
+  - o número recebeu o aviso de 30 minutos antes da sessão (§11.9) nas últimas 24 horas — vale também para os números de teste.
+- **Inbox**: responder uma conversa do número do consultório sai pelo próprio número do consultório. Cada conversa tem um selo: "Agenda", "Consultório", "Consultório (avisos)" (§11.9) ou "Lead (teste)".
 
 Detalhe técnico em `ARCHITECTURE.md` §10.15.
+
+### 11.9 Aviso de 30 minutos antes da sessão, pelo número do consultório (2026-11-26)
+
+Cerca de 30 minutos antes de cada sessão, o paciente recebe pelo **número do consultório** (nunca pelo número da agenda) um lembrete com o horário: na sessão online, um checklist (lugar silencioso, internet, fone, água, estar a postos 5 minutos antes); na presencial, o endereço e o pedido de chegar 15 minutos antes por causa do estacionamento e da portaria.
+
+- **Quem recebe**: sessões que começam entre 20 e 35 minutos a partir da verificação (fuso de São Paulo), **confirmadas**, com status "Agendada" (canceladas e reagendadas ficam de fora), não arquivadas, de paciente com telefone válido. Reuniões de mentoria não recebem.
+- **Online ou presencial**: pelo tipo de atendimento da sessão (o campo "online" do tipo, configurado em Configurações → Atendimento); se a sessão não tiver tipo, vale o tipo do paciente. Sem tipo nenhum, o aviso não sai.
+- **Um aviso por sessão**: o envio fica registrado na própria sessão e nunca se repete. Se a Meta recusar o envio, a sessão não fica marcada (e não haverá nova tentativa depois que ela sair da janela de 20–35 minutos). Como a verificação roda a cada 10 minutos, o aviso chega entre 20 e 35 minutos antes da sessão.
+- **Grátis quando possível**: se o paciente escreveu para o número do consultório nas últimas 24 horas, o aviso vai como mensagem comum (sem custo), com o mesmo texto do modelo — no presencial, com o link do endereço no fim. Senão, vai pelo modelo aprovado na Meta (`lembrete_sessao_online` ou `lembrete_sessao_presencial`, este com botão de endereço).
+- **Histórico**: o aviso enviado aparece no inbox numa conversa com o selo "Consultório (avisos)". Se o paciente responder, a resposta aparece na conversa "Consultório" daquele número e a IA de leads não responde (paciente cadastrado, ou aviso recebido nas últimas 24 horas).
+- **Frequência**: verificação a cada 10 minutos, pelo mesmo agendador do GitHub que já roda a fila de sincronização com o Google.
+- **Travas**: `WHATSAPP_LEMBRETE_30MIN_ATIVO` (desligado se ausente) e `WHATSAPP_LEMBRETE_30MIN_SOMENTE_TESTE` (ligado se ausente: só os números de `WHATSAPP_LEAD_TESTE_NUMEROS` recebem).
+
+Detalhe técnico em `ARCHITECTURE.md` §10.16.
 
 ---
 

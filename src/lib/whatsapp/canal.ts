@@ -72,7 +72,8 @@ export function canalDeEnvioDaConversa(
 
 // Selo do inbox: por onde a conversa entrou.
 export function rotuloCanalConversa(conversa: { modo: string; canalWhatsAppId: string | null }): string {
-  if (conversa.canalWhatsAppId) return "Consultório";
+  // Conversa AGENDA no canal do consultório = avisos de 30 min (§10.16).
+  if (conversa.canalWhatsAppId) return conversa.modo === "AGENDA" ? "Consultório (avisos)" : "Consultório";
   return conversa.modo === "LEAD" ? "Lead (teste)" : "Agenda";
 }
 

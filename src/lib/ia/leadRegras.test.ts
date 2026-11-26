@@ -293,6 +293,18 @@ describe("canal do consultório (Coexistência)", () => {
       })
     ).toBe("humano_recente");
   });
+  it("aviso de 30 min nas últimas 24h → IA não responde, inclusive número de teste", () => {
+    expect(motivoBloqueioCanalLead({ ...livre, houveLembrete30minRecente: true })).toBe("lembrete_30min_recente");
+    expect(
+      motivoBloqueioCanalLead({
+        ehPacienteCadastrado: true,
+        houveHumanoRecente: false,
+        somenteTeste: true,
+        ehNumeroTeste: true,
+        houveLembrete30minRecente: true,
+      })
+    ).toBe("lembrete_30min_recente");
+  });
   it("humano nas últimas 24h → IA não responde", () => {
     expect(motivoBloqueioCanalLead({ ...livre, houveHumanoRecente: true })).toBe("humano_recente");
   });

@@ -72,6 +72,32 @@ export async function enviarMensagemLivre(
   return postarMensagem("enviarMensagemLivre", telefoneBruto, { type: "text", text: { body: texto } }, canal);
 }
 
+// Modelo aprovado com parâmetros só no corpo ({{1}}, {{2}}, ...), idioma
+// pt_BR. Botões URL estáticos (sem parâmetro) não entram em `components`.
+// Funciona fora da janela de 24h. Não persiste nada.
+export async function enviarTemplateCorpo(
+  telefoneBruto: string,
+  nomeTemplate: string,
+  parametrosCorpo: string[],
+  canal?: CanalWhatsAppResolvido
+): Promise<EnviarMensagemLivreResultado> {
+  return postarMensagem(
+    `template ${nomeTemplate}`,
+    telefoneBruto,
+    {
+      type: "template",
+      template: {
+        name: nomeTemplate,
+        language: { code: "pt_BR" },
+        components: [
+          { type: "body", parameters: parametrosCorpo.map((text) => ({ type: "text", text })) },
+        ],
+      },
+    },
+    canal
+  );
+}
+
 // Mensagem com até 3 botões de resposta rápida (interactive "button"). Limites
 // da Meta: corpo até 1024 caracteres, título do botão até 20, ids únicos.
 // Quem chama já deve mandar os botões normalizados (ver ia/leadRegras.ts).

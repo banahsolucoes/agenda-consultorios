@@ -134,5 +134,6 @@ describe("rotuloCanalConversa", () => {
     expect(rotuloCanalConversa({ modo: "AGENDA", canalWhatsAppId: null })).toBe("Agenda");
     expect(rotuloCanalConversa({ modo: "LEAD", canalWhatsAppId: "canal1" })).toBe("Consultório");
     expect(rotuloCanalConversa({ modo: "LEAD", canalWhatsAppId: null })).toBe("Lead (teste)");
+    expect(rotuloCanalConversa({ modo: "AGENDA", canalWhatsAppId: "canal1" })).toBe("Consultório (avisos)");
   });
 });

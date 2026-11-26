@@ -62,6 +62,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     // Conversa de um CanalWhatsApp sai pelo próprio canal (§10.15). O template
     // precisa estar aprovado também na WABA desse canal.
     canal: await canalDeEnvio(conversa),
+    // Grava na própria conversa: o canal do consultório tem conversa LEAD e
+    // conversa AGENDA (aviso de 30 min, §10.16).
+    modo: conversa.modo === "AGENDA" ? "AGENDA" : "LEAD",
   });
 
   if (!resultado.ok) {
