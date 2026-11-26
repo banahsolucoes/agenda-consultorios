@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { TIPO_MENSAGEM_PRIMEIRO_CONTATO_LEAD } from "@/lib/whatsapp/leadsPlanilha";
 import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
 import { prisma } from "@/lib/prisma";
@@ -79,6 +80,9 @@ export interface ResponderLeadParams {
   telefone: string;
   nomeContato: string | null;
   canal: CanalWhatsAppResolvido;
+  // Lead da planilha (§10.17): palavra do CTA e origem vêm da conversa.
+  palavraCta?: string | null;
+  origem?: "pessoa_escreveu" | "planilha";
 }
 
 export async function responderMensagemLead(params: ResponderLeadParams): Promise<void> {
@@ -97,9 +101,10 @@ export async function consultarHumanoRecente(conversaId: string, agora = new Dat
       conversaId,
       direcao: "saida",
       respondidaPorIa: false,
+      tipo: { not: TIPO_MENSAGEM_PRIMEIRO_CONTATO_LEAD }, // modelo automático da planilha (§10.17)
       criadoEm: { gte: new Date(agora.getTime() - JANELA_HUMANO_RECENTE_MS) },
     },
-    select: { direcao: true, respondidaPorIa: true, criadoEm: true },
+    select: { direcao: true, respondidaPorIa: true, criadoEm: true, tipo: true },
     take: 1,
   });
   return houveMensagemHumanaRecente(recentes, agora);
@@ -113,7 +118,7 @@ async function estadoAtual(conversaId: string) {
 }
 
 async function responder(params: ResponderLeadParams): Promise<void> {
-  const { conversaId, mensagemId, wamidEntrada, telefone, nomeContato, canal } = params;
+  const { conversaId, mensagemId, wamidEntrada, telefone, nomeContato, canal, palavraCta, origem } = params;
 
   // "digitando..." já na chegada, antes da espera da rajada e da IA.
   if (wamidEntrada) await enviarDigitando(canal, wamidEntrada);
@@ -170,8 +175,8 @@ async function responder(params: ResponderLeadParams): Promise<void> {
   const contexto = montarContexto({
     agora: new Date(),
     nomeContato,
-    palavraCta: null, // virá da planilha no próximo bloco
-    origem: "pessoa_escreveu",
+    palavraCta: palavraCta ?? null,
+    origem: origem ?? "pessoa_escreveu",
   });
 
   let saida: SaidaLead | null;

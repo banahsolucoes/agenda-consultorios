@@ -6,6 +6,10 @@ const META_API_VERSION = "v25.0";
 export interface EnviarMensagemLivreResultado {
   sucesso: boolean;
   wamid?: string;
+  // contacts[0].wa_id da resposta da Meta: o ID do WhatsApp do destinatário,
+  // que é o "from" das respostas dele (pode diferir do número enviado, ex.:
+  // celular BR sem o nono dígito).
+  waId?: string;
   erro?: string;
 }
 
@@ -51,7 +55,7 @@ async function postarMensagem(
       return { sucesso: false, erro: erroMeta?.message ?? `HTTP ${resp.status}` };
     }
 
-    return { sucesso: true, wamid: corpo?.messages?.[0]?.id };
+    return { sucesso: true, wamid: corpo?.messages?.[0]?.id, waId: corpo?.contacts?.[0]?.wa_id };
   } catch (erro) {
     console.error(
       `[whatsapp ${rotulo}] erro de rede (telefone ${telefoneE164}):`,

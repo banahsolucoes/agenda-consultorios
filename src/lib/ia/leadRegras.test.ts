@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import {
   MAX_RESPOSTAS_IA_POR_CONVERSA,
   contarRespostasIa,
@@ -15,6 +17,9 @@ import {
   tempoDigitacaoMs,
   truncar,
 } from "./leadRegras";
+
+const carregarPromptPlanilha = () =>
+  readFileSync(path.join(process.cwd(), "src/lib/whatsapp/prompts/lead-consultorio.md"), "utf-8");
 
 const base = { mensagens: [], passarParaHumano: null, encerrar: false };
 const msgs = (n: number) => Array.from({ length: n }, (_, i) => ({ texto: `m${i + 1}`, botoes: [] as string[] }));
@@ -254,7 +259,19 @@ describe("montarContexto", () => {
     expect(ctx).toContain("18:30");
     expect(ctx).toContain("Nome da pessoa: Maria");
     expect(ctx).toContain("Palavra do CTA: nenhuma");
-    expect(ctx).toContain("a própria pessoa escreveu primeiro");
+    expect(ctx).toContain("Origem da conversa: pessoa_escreveu (a própria pessoa escreveu primeiro)");
+  });
+
+  it("origem planilha: valor \"planilha\", o mesmo que o prompt espera", () => {
+    const ctx = montarContexto({
+      agora: new Date("2026-11-06T21:30:00Z"),
+      nomeContato: "Ana",
+      palavraCta: "VOZ",
+      origem: "planilha",
+    });
+    expect(ctx).toContain("Palavra do CTA: VOZ");
+    expect(ctx).toContain("Origem da conversa: planilha");
+    expect(carregarPromptPlanilha()).toContain('origem "planilha"');
   });
 });
 
@@ -305,6 +322,15 @@ describe("canal do consultório (Coexistência)", () => {
       })
     ).toBe("lembrete_30min_recente");
   });
+  it("recebeu o modelo da planilha → somente teste não bloqueia; demais regras continuam", () => {
+    expect(motivoBloqueioCanalLead({ ...livre, somenteTeste: true, recebeuModeloPlanilha: true })).toBeNull();
+    expect(
+      motivoBloqueioCanalLead({ ...livre, somenteTeste: true, recebeuModeloPlanilha: true, ehPacienteCadastrado: true })
+    ).toBe("paciente_cadastrado");
+    expect(
+      motivoBloqueioCanalLead({ ...livre, somenteTeste: true, recebeuModeloPlanilha: true, houveHumanoRecente: true })
+    ).toBe("humano_recente");
+  });
   it("humano nas últimas 24h → IA não responde", () => {
     expect(motivoBloqueioCanalLead({ ...livre, houveHumanoRecente: true })).toBe("humano_recente");
   });
@@ -328,6 +354,14 @@ describe("canal do consultório (Coexistência)", () => {
       expect(
         houveMensagemHumanaRecente([{ direcao: "saida", respondidaPorIa: false, criadoEm: horasAtras(23) }], agora)
       ).toBe(true);
+    });
+    it("modelo automático da planilha não conta como humano", () => {
+      expect(
+        houveMensagemHumanaRecente(
+          [{ direcao: "saida", respondidaPorIa: false, criadoEm: horasAtras(1), tipo: "primeiro_contato_lead" }],
+          agora
+        )
+      ).toBe(false);
     });
     it("saída humana há mais de 24h não conta", () => {
       expect(

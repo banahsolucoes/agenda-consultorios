@@ -12,6 +12,8 @@ import {
 } from "@/lib/ia/leadRegras";
 import { normalizarTelefoneE164 } from "@/lib/whatsapp/telefone";
 import { houveLembrete30minRecente } from "@/lib/whatsapp/lembrete30minEnvio";
+import { ORIGEM_LEAD_PLANILHA } from "@/lib/whatsapp/leadsPlanilha";
+import { processarStatusLeadsPlanilha } from "@/lib/whatsapp/leadsPlanilhaEnvio";
 import {
   classificarCanal,
   decidirModo,
@@ -284,6 +286,8 @@ async function processarMensagensLead(
       somenteTeste: somenteTesteCanalLead(process.env),
       ehNumeroTeste: ehNumeroTesteLead(telefone, parseNumerosTeste(process.env.WHATSAPP_LEAD_TESTE_NUMEROS)),
       houveLembrete30minRecente: await houveLembrete30minRecente(clinicaId, canal.canalId, telefone),
+      // Recebeu o modelo da planilha (§10.17): a trava "somente teste" não vale.
+      recebeuModeloPlanilha: conversa.leadOrigem === ORIGEM_LEAD_PLANILHA,
     });
     if (bloqueio) {
       console.log("[lead] IA não agendada", { conversaId: conversa.id, motivo: bloqueio });
@@ -292,14 +296,18 @@ async function processarMensagensLead(
   }
 
   const conversaId = conversa.id;
+  // Lead da planilha (§10.17): nome usado no modelo, palavra do CTA e origem.
+  const daPlanilha = conversa.leadOrigem === ORIGEM_LEAD_PLANILHA;
   after(() =>
     responderMensagemLead({
       conversaId,
       mensagemId: ultima.id,
       wamidEntrada: ultima.wamid,
       telefone,
-      nomeContato,
+      nomeContato: (daPlanilha ? conversa.leadNome : null) ?? nomeContato,
       canal,
+      palavraCta: daPlanilha ? conversa.leadCta : null,
+      origem: daPlanilha ? ORIGEM_LEAD_PLANILHA : "pessoa_escreveu",
     })
   );
 }
@@ -429,6 +437,12 @@ export async function POST(req: NextRequest) {
 
     if (value?.statuses) {
       console.log("[whatsapp webhook] status de entrega recebido", JSON.stringify(value.statuses));
+      // Falha de entrega do modelo da planilha → coluna H (§10.17). Só no
+      // canal do consultório, que é por onde o modelo sai.
+      if (canal.tipo === "LEAD" && Array.isArray(value.statuses)) {
+        const statuses: unknown[] = value.statuses;
+        after(() => processarStatusLeadsPlanilha(statuses));
+      }
     }
   } catch (erro) {
     console.error("[whatsapp webhook] falha ao processar payload", erro);

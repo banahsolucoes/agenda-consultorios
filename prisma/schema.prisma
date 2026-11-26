@@ -386,6 +386,14 @@ model ConversaWhatsapp {
   // tem conversas separadas por modo e por canal de origem.
   modo             String    @default("AGENDA") // AGENDA | LEAD
   canalWhatsAppId  String? // null = número da agenda (envs WHATSAPP_*)
+  // Lead vindo da planilha do ManyChat (2026-11-26, ARCHITECTURE.md §10.17):
+  // preenchidos quando o modelo primeiro_contato_lead é enviado. leadOrigem
+  // "planilha" libera a IA do modo LEAD mesmo com o canal em somente teste;
+  // leadLinhaPlanilha liga o status de entrega da Meta à linha (coluna H).
+  leadOrigem        String?
+  leadNome          String?
+  leadCta           String?
+  leadLinhaPlanilha Int?
 
   clinica       Clinica            @relation(fields: [clinicaId], references: [id])
   paciente      Paciente?          @relation(fields: [pacienteId], references: [id])

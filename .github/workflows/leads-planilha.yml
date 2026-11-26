@@ -1,0 +1,30 @@
+name: Leads da planilha (primeiro contato WhatsApp)
+
+# A cada 2 horas (UTC, no minuto 15 para fugir do pico de início de hora do
+# GitHub Actions). Travas por env na Vercel (WHATSAPP_LEADS_PLANILHA_ATIVO,
+# default desligado). Ver ARCHITECTURE.md §10.17.
+on:
+  schedule:
+    - cron: "15 */2 * * *"
+  workflow_dispatch:
+
+# Nunca duas execuções ao mesmo tempo (ex.: disparo manual durante a agendada).
+concurrency:
+  group: leads-planilha
+  cancel-in-progress: false
+
+jobs:
+  processar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Chamar /api/cron/whatsapp-leads-planilha
+        run: |
+          status=$(curl -s -m 150 -o /tmp/resposta.json -w "%{http_code}" \
+            -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" \
+            https://banahdigital.vercel.app/api/cron/whatsapp-leads-planilha)
+          echo "HTTP $status"
+          cat /tmp/resposta.json
+          if [ "$status" != "200" ]; then
+            echo "Falha: resposta HTTP $status"
+            exit 1
+          fi

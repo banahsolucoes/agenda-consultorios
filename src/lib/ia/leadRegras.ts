@@ -1,3 +1,5 @@
+import { TIPO_MENSAGEM_PRIMEIRO_CONTATO_LEAD } from "@/lib/whatsapp/leadsPlanilha";
+
 // Regras puras da IA do modo LEAD (ARCHITECTURE.md §10.14): validação da
 // saída do modelo, decisão de chamar ou não a IA, contagem de respostas e
 // montagem do histórico. Sem Prisma nem rede, para testar sem dependências.
@@ -231,30 +233,38 @@ export type MotivoBloqueioCanalLead =
 // cadastrado (o número de teste costuma ser paciente); as demais valem.
 // Aviso de 30 min enviado pelo canal nas últimas 24h (§10.16) também cala a
 // IA, inclusive para número de teste: quem responde ao aviso é paciente.
+// Quem recebeu o modelo da planilha (§10.17) não cai em "somente teste": a
+// trava de teste vale só para quem escreveu sem ter recebido o modelo.
 export function motivoBloqueioCanalLead(params: {
   ehPacienteCadastrado: boolean;
   houveHumanoRecente: boolean;
   somenteTeste: boolean;
   ehNumeroTeste: boolean;
   houveLembrete30minRecente?: boolean;
+  recebeuModeloPlanilha?: boolean;
 }): MotivoBloqueioCanalLead {
   if (params.ehPacienteCadastrado && !params.ehNumeroTeste) return "paciente_cadastrado";
   if (params.houveLembrete30minRecente) return "lembrete_30min_recente";
   if (params.houveHumanoRecente) return "humano_recente";
-  if (params.somenteTeste && !params.ehNumeroTeste) return "somente_teste";
+  if (params.somenteTeste && !params.ehNumeroTeste && !params.recebeuModeloPlanilha) return "somente_teste";
   return null;
 }
 
 // Mensagem humana = saída que não foi da IA (eco do app do celular, envio
-// pelo inbox, template enviado pelo inbox), dentro da janela.
+// pelo inbox, template enviado pelo inbox), dentro da janela. O modelo
+// automático da planilha (§10.17) não conta: é ele que abre a conversa.
 export function houveMensagemHumanaRecente(
-  mensagens: { direcao: string; respondidaPorIa?: boolean; criadoEm: Date }[],
+  mensagens: { direcao: string; respondidaPorIa?: boolean; criadoEm: Date; tipo?: string }[],
   agora: Date,
   janelaMs = JANELA_HUMANO_RECENTE_MS
 ): boolean {
   const limite = agora.getTime() - janelaMs;
   return mensagens.some(
-    (m) => m.direcao === "saida" && !m.respondidaPorIa && m.criadoEm.getTime() >= limite
+    (m) =>
+      m.direcao === "saida" &&
+      !m.respondidaPorIa &&
+      m.tipo !== TIPO_MENSAGEM_PRIMEIRO_CONTATO_LEAD &&
+      m.criadoEm.getTime() >= limite
   );
 }
 
@@ -317,7 +327,9 @@ export interface ContextoLead {
   agora: Date;
   nomeContato: string | null;
   palavraCta: string | null;
-  origem: "pessoa_escreveu" | "modelo_planilha";
+  // "planilha" = recebeu o modelo da planilha (§10.17); é o valor que o prompt
+  // (lead-consultorio.md, etapa 1) espera.
+  origem: "pessoa_escreveu" | "planilha";
 }
 
 // Bloco de contexto anexado ao system prompt a cada chamada.
@@ -339,7 +351,7 @@ export function montarContexto(ctx: ContextoLead): string {
     `- Horário atual (São Paulo): ${hora}`,
     `- Nome da pessoa: ${ctx.nomeContato ?? "desconhecido"}`,
     `- Palavra do CTA: ${ctx.palavraCta ?? "nenhuma"}`,
-    `- Origem da conversa: ${ctx.origem === "pessoa_escreveu" ? "a própria pessoa escreveu primeiro" : "modelo enviado pela planilha"}`,
+    `- Origem da conversa: ${ctx.origem === "planilha" ? "planilha (a pessoa recebeu o modelo enviado pela planilha)" : "pessoa_escreveu (a própria pessoa escreveu primeiro)"}`,
     "",
     "## Formato da resposta",
     "Responda só no formato estruturado pedido:",

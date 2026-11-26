@@ -467,6 +467,22 @@ Cerca de 30 minutos antes de cada sessão, o paciente recebe pelo **número do c
 
 Detalhe técnico em `ARCHITECTURE.md` §10.16.
 
+### 11.10 Primeira mensagem para leads da planilha do ManyChat (2026-11-26)
+
+A cada 2 horas, o sistema lê a planilha de leads do ManyChat e manda a primeira mensagem (modelo aprovado `primeiro_contato_lead`) pelo **número do consultório** a quem ainda não foi contatado, anotando o resultado na coluna "Contato Realizado".
+
+- **Quem recebe**: linhas com "Contato Realizado" vazio. As demais são ignoradas.
+- **Telefone**: sem código de país e com 10 ou 11 dígitos, vale como número brasileiro e precisa ser celular; com código de país (55 ou outro), precisa ser celular válido daquele país. Fora disso, a linha recebe **"NÚMERO INVÁLIDO"** e nada é enviado.
+- **Duplicados**: cada telefone recebe a mensagem no máximo uma vez. Se o número se repete em outra linha pendente ou já foi contatado antes, a linha repetida recebe **"DUPLICADO"**.
+- **Personalização**: o primeiro nome (com inicial maiúscula) ou, sem nome, "@" + usuário do Instagram; e a palavra do CTA comentada, ou "voz e comunicação" se não houver.
+- **Resultado na planilha**: **"ok"** quando a Meta aceita o envio. Se depois a Meta avisar que o número não tem WhatsApp, a linha passa a **"SEM WHATSAPP"**; outras falhas de entrega, **"FALHA NO ENVIO"**.
+- **Limite**: no máximo 50 envios por rodada; o restante fica para as próximas.
+- **Quando o lead responde**: a IA de leads atende normalmente, já sabendo o nome usado, a palavra do CTA e que a conversa começou pelo modelo da planilha (pula a saudação e a apresentação). Isso vale mesmo com o número do consultório em "somente teste" para a IA; continuam valendo as regras de paciente cadastrado e de atendimento humano nas últimas 24 horas.
+- **Acesso à planilha**: por uma conta de serviço do Google com acesso só a esta planilha — a conexão Google da clínica não muda e ninguém precisa reconectar.
+- **Travas**: `WHATSAPP_LEADS_PLANILHA_ATIVO` (desligado se ausente) e `WHATSAPP_LEADS_PLANILHA_SOMENTE_TESTE` (ligado se ausente: só os números de `WHATSAPP_LEAD_TESTE_NUMEROS` recebem, e as outras linhas pendentes ficam intocadas).
+
+Detalhe técnico em `ARCHITECTURE.md` §10.17.
+
 ---
 
 ## 12. Módulo Mentoria
