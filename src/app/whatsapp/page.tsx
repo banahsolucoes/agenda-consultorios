@@ -61,6 +61,8 @@ function estadoLabel(estado: string) {
       return { texto: "Aguardando humano", classe: "bg-orange/10 text-orange" };
     case "fechada":
       return { texto: "Fechada", classe: "bg-muted/10 text-muted" };
+    case "reagendamento":
+      return { texto: "Reagendamento", classe: "bg-gold/10 text-gold" };
     default:
       return { texto: "Aberta", classe: "bg-green/10 text-green" };
   }

@@ -483,6 +483,20 @@ A cada 2 horas, o sistema lê a planilha de leads do ManyChat e manda a primeira
 
 Detalhe técnico em `ARCHITECTURE.md` §10.17.
 
+### 11.11 Confirmação do dia pelo número do consultório (2026-11-27)
+
+Na agenda, o botão **"Confirmação do dia"** abre uma janela em que a equipe escolhe a data (calendário de São Paulo; abre em amanhã). Antes de enviar, aparece a prévia: quem vai receber (nome, horário, telefone) e quem fica de fora, com o motivo (já confirmada, sem telefone, cancelada, arquivada, já recebeu confirmação, status diferente de "Agendada", reunião de mentoria). Ao clicar "Enviar", cada paciente recebe pelo **número do consultório** o modelo aprovado `confirmacao_sessao_dia`, com botões SIM / NÃO, e a tela mostra quantas foram enviadas e as falhas com o motivo. Cada sessão recebe a confirmação uma vez só.
+
+- **SIM**: a sessão fica confirmada na agenda (e o ✅ aparece no Google) e o paciente recebe, nesta ordem: a confirmação com data e hora, a Política de Atendimento e o aviso de validade do pacote. Clicar SIM de novo não reenvia nada.
+- **NÃO**: a sessão não é confirmada. A Daiane responde "Sem problemas, {nome}! 😊 Quais dias e períodos (manhã ou tarde) ficam melhores para você? …". Quando a pessoa responde, ela manda "Perfeito! Vamos analisar a agenda da Dra. Pâmela e já te passamos um novo horário 😊" e a conversa passa para a equipe, com aviso no WhatsApp de notificação (nome, sessão original e a preferência informada). Se a resposta não trouxer preferência, a Daiane não responde e a equipe recebe o aviso do mesmo jeito.
+- **Resposta digitada**: "sim", "confirmo", "pode ser", 👍 valem como SIM; "não", "não posso", "remarcar" valem como NÃO; qualquer outra coisa vai para a equipe, sem resposta automática.
+- **Sessão que mudou de data/horário perde a confirmação**: ao mover, editar, empurrar ou trazer uma sessão, ela volta a "não confirmada" (o ✅ sai do Google) e pode receber de novo a confirmação do dia e o aviso de 30 minutos no horário novo. Mudar só a duração, o tipo ou o status não mexe na confirmação. Se o paciente responder a uma confirmação antiga depois da mudança, nada é confirmado: a equipe é avisada e o paciente não recebe resposta automática.
+- **Cancelamento automático**: não existe. O modelo avisa que o horário será cancelado sem confirmação até o horário limite, mas quem não responde a equipe cancela na mão.
+- **Lembrete automático de 48h** (modelo `confirmacao_agenda`, número da agenda): desligado por padrão (`WHATSAPP_LEMBRETE_48H_ATIVO`). O link do Meet do dia continua igual.
+- **Trava**: `WHATSAPP_CONFIRMACAO_DIA_ATIVA` (desligada se ausente: a prévia funciona, o envio não). As respostas a modelos já enviados continuam sendo tratadas.
+
+Detalhe técnico em `ARCHITECTURE.md` §10.18 e §3 (regra do início).
+
 ---
 
 ## 12. Módulo Mentoria

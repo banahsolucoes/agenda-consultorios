@@ -5,6 +5,7 @@ import { pode } from "@/lib/permissoes";
 import { componentesSP, criarDataSP, inicioSemanaSP } from "@/lib/timezone";
 import { registrarLog } from "@/lib/auditoria";
 import { enfileirar } from "@/lib/sincronizacao";
+import { camposAoMudarInicio } from "@/lib/agendamentoInicio";
 import { validarCadenciaLote } from "@/lib/conflitoSemana";
 import {
   ErroCadencia,
@@ -103,6 +104,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const movimentos: {
     id: string;
     numeroSessao: number | null;
+    inicioAntigo: Date;
     novaData: Date;
     googleEventId: string | null;
     limite: number;
@@ -147,6 +149,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         movimentos.push({
           id: s.id,
           numeroSessao: s.numeroSessao,
+          inicioAntigo: s.inicio,
           novaData,
           googleEventId: s.googleEventId,
           limite: s.pacote?.frequenciaSemanal ?? 1,
@@ -172,7 +175,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       for (const mov of movimentos) {
         await tx.agendamento.update({
           where: { id: mov.id },
-          data: { inicio: mov.novaData, status: "AGENDADA" },
+          // Início mudou → perde a confirmação (camposAoMudarInicio, §10.18).
+          data: { inicio: mov.novaData, status: "AGENDADA", ...camposAoMudarInicio(mov.inicioAntigo, mov.novaData) },
         });
       }
       if (body.novoDia && body.novoHorario) {

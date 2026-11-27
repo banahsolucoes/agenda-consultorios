@@ -332,6 +332,14 @@ model Agendamento {
   // Aviso de 30 min antes pelo número do consultório (§10.16): marcado no
   // envio, nunca resetado. null = ainda não enviado.
   lembrete30EnviadoEm       DateTime?
+  // Confirmação do dia pelo número do consultório (§10.18). EnviadaEm marca o
+  // envio do modelo confirmacao_sessao_dia (idempotência); RespostaEm e
+  // Resposta ("SIM" | "NAO") marcam o primeiro clique. Os três (e
+  // lembrete30EnviadoEm e confirmada) zeram quando o início muda
+  // (camposAoMudarInicio, src/lib/agendamentoInicio.ts).
+  confirmacaoDiaEnviadaEm   DateTime?
+  confirmacaoDiaRespostaEm  DateTime?
+  confirmacaoDiaResposta    String?
   criadoEm                  DateTime                  @default(now())
   updatedAt                 DateTime                  @default(now()) @updatedAt
 
@@ -340,6 +348,7 @@ model Agendamento {
   paciente   Paciente?      @relation(fields: [pacienteId], references: [id], onDelete: Restrict)
   aluno      MentoriaAluno? @relation(fields: [alunoId], references: [id])
   tipoSessao TipoSessao?    @relation(fields: [tipoSessaoId], references: [id], onDelete: Restrict)
+  mensagensWhatsapp MensagemWhatsapp[]
 
   @@index([clinicaId])
   @@index([pacienteId])
@@ -440,9 +449,14 @@ model MensagemWhatsapp {
   respondidaPorIa Boolean          @default(false)
   wamid           String? // id da mensagem na Meta, evita duplicata em retry de webhook
   criadoEm        DateTime         @default(now())
+  // Sessão a que a mensagem se refere (confirmação do dia, §10.18): liga o
+  // modelo enviado e a 1ª fala do reagendamento ao Agendamento.
+  agendamentoId   String?
+  agendamento     Agendamento?     @relation(fields: [agendamentoId], references: [id], onDelete: SetNull)
 
   @@unique([wamid])
   @@index([conversaId])
+  @@index([agendamentoId])
 }
 
 model LogAuditoria {

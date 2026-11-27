@@ -23,6 +23,7 @@ import {
   saudacaoAtual,
 } from "@/lib/templatesMensagem";
 import DatePickerSP from "./DatePickerSP";
+import ConfirmacaoDiaModal from "./ConfirmacaoDiaModal";
 import AnamneseModal from "./AnamneseModal";
 import EmpurrarModal from "@/components/EmpurrarModal";
 import { useForcarCadencia } from "@/components/ForcarCadenciaModal";
@@ -308,6 +309,7 @@ export default function AgendaCalendario({
   // arrastar/soltar.
   const { enviarComCadencia, modalForcarCadencia } = useForcarCadencia();
   const [modalNovo, setModalNovo] = useState(false);
+  const [modalConfirmacaoDia, setModalConfirmacaoDia] = useState(false);
   // Alvo de um drag que tem irmã futura elegível — aguarda a escolha do
   // usuário no EscopoMoveModal antes de mover qualquer coisa (nem local, nem
   // no servidor).
@@ -721,6 +723,12 @@ export default function AgendaCalendario({
             Dia
           </button>
           <button
+            onClick={() => setModalConfirmacaoDia(true)}
+            className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium text-fg hover:bg-bg"
+          >
+            Confirmação do dia
+          </button>
+          <button
             onClick={() => setModalNovo(true)}
             className="rounded-lg border border-gold bg-gold/10 px-3 py-1.5 text-sm font-medium text-gold hover:bg-gold/20"
           >
@@ -880,6 +888,15 @@ export default function AgendaCalendario({
             setModalNovo(false);
             carregarSessoes();
           }}
+        />
+      )}
+
+      {modalConfirmacaoDia && (
+        <ConfirmacaoDiaModal
+          // Amanhã (SP) por padrão: o modelo pede confirmação "até hoje".
+          dataInicial={dataISODeData(somarDiasSP(new Date(), 1))}
+          onFechar={() => setModalConfirmacaoDia(false)}
+          onEnviado={() => carregarSessoes()}
         />
       )}
     </div>

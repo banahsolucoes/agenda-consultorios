@@ -14,6 +14,7 @@ import { normalizarTelefoneE164 } from "@/lib/whatsapp/telefone";
 import { houveLembrete30minRecente } from "@/lib/whatsapp/lembrete30minEnvio";
 import { ORIGEM_LEAD_PLANILHA } from "@/lib/whatsapp/leadsPlanilha";
 import { processarStatusLeadsPlanilha } from "@/lib/whatsapp/leadsPlanilhaEnvio";
+import { planejarRespostaConfirmacaoDia } from "@/lib/whatsapp/confirmacaoDiaEnvio";
 import {
   classificarCanal,
   decidirModo,
@@ -176,7 +177,14 @@ async function gravarMensagensEntrada(clinicaId: string, telefone: string, mensa
     });
   }
 
-  const novas: { id: string; texto: string; wamid: string | null }[] = [];
+  const novas: {
+    id: string;
+    texto: string;
+    wamid: string | null;
+    tipo: string;
+    payload: string | null; // payload do botão (confirmação do dia, §10.18)
+    contextoId: string | null; // wamid da mensagem respondida
+  }[] = [];
   for (const mensagem of mensagens) {
     const wamid: string | undefined = mensagem.id;
 
@@ -196,7 +204,14 @@ async function gravarMensagensEntrada(clinicaId: string, telefone: string, mensa
         wamid: wamid ?? null,
       },
     });
-    novas.push({ id: criada.id, texto, wamid: wamid ?? null });
+    novas.push({
+      id: criada.id,
+      texto,
+      wamid: wamid ?? null,
+      tipo: mensagem.type ?? "desconhecido",
+      payload: mensagem.button?.payload ?? mensagem.interactive?.button_reply?.id ?? null,
+      contextoId: mensagem.context?.id ?? null,
+    });
   }
 
   return { conversa, janelaAbertaAte, novas };
@@ -261,6 +276,23 @@ async function processarMensagensLead(
   const ultima = novas[novas.length - 1];
   if (!ultima) return;
   console.log("[lead] mensagem recebida", { conversaId: conversa.id, novas: novas.length });
+
+  // Confirmação do dia (§10.18): clique SIM/NÃO, resposta digitada a uma
+  // confirmação pendente ou conversa em modo REAGENDAMENTO. Tratada fora da
+  // IA do modo LEAD (não depende de WHATSAPP_IA_LEAD_ATIVA nem das travas
+  // abaixo); a IA do lead não roda para estas mensagens.
+  if (canal.tipo === "LEAD") {
+    const tarefa = await planejarRespostaConfirmacaoDia({
+      clinicaId,
+      conversa: { id: conversa.id, estado: conversa.estado, telefone },
+      canal,
+      novas,
+    });
+    if (tarefa) {
+      after(tarefa);
+      return;
+    }
+  }
 
   // Checagem antecipada (flag e estado) para não agendar à toa. A regra
   // completa, com a rajada, roda de novo dentro de responderMensagemLead.

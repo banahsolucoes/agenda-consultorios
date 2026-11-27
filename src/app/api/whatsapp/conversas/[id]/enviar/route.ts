@@ -48,7 +48,11 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       // Envio manual de um humano é, por definição, atendimento acontecendo
       // — reseta o estado de "aguardando_humano" pra "aberta" (Daiane já
       // respondeu, não está mais esperando ninguém pegar a conversa).
-      estado: conversa.estado === "aguardando_humano" ? "aberta" : conversa.estado,
+      // Idem para "reagendamento" (§10.18): o humano assumiu o reagendamento.
+      estado:
+        conversa.estado === "aguardando_humano" || conversa.estado === "reagendamento"
+          ? "aberta"
+          : conversa.estado,
     },
   });
 

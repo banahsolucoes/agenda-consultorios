@@ -1,4 +1,5 @@
 import { TIPO_MENSAGEM_PRIMEIRO_CONTATO_LEAD } from "@/lib/whatsapp/leadsPlanilha";
+import { ESTADO_REAGENDAMENTO, TIPOS_MENSAGEM_CONFIRMACAO_DIA } from "@/lib/whatsapp/confirmacaoDia";
 
 // Regras puras da IA do modo LEAD (ARCHITECTURE.md §10.14): validação da
 // saída do modelo, decisão de chamar ou não a IA, contagem de respostas e
@@ -242,7 +243,11 @@ export function motivoBloqueioCanalLead(params: {
   ehNumeroTeste: boolean;
   houveLembrete30minRecente?: boolean;
   recebeuModeloPlanilha?: boolean;
+  // Modo REAGENDAMENTO da confirmação do dia (§10.18): a pessoa é paciente e
+  // respondeu NÃO. Só a trava de humano recente vale.
+  modoReagendamento?: boolean;
 }): MotivoBloqueioCanalLead {
+  if (params.modoReagendamento) return params.houveHumanoRecente ? "humano_recente" : null;
   if (params.ehPacienteCadastrado && !params.ehNumeroTeste) return "paciente_cadastrado";
   if (params.houveLembrete30minRecente) return "lembrete_30min_recente";
   if (params.houveHumanoRecente) return "humano_recente";
@@ -253,6 +258,13 @@ export function motivoBloqueioCanalLead(params: {
 // Mensagem humana = saída que não foi da IA (eco do app do celular, envio
 // pelo inbox, template enviado pelo inbox), dentro da janela. O modelo
 // automático da planilha (§10.17) não conta: é ele que abre a conversa.
+// Saídas automáticas gravadas com respondidaPorIa false que não são humano:
+// o modelo da planilha (§10.17) e as mensagens da confirmação do dia (§10.18).
+export const TIPOS_SAIDA_AUTOMATICA = new Set<string>([
+  TIPO_MENSAGEM_PRIMEIRO_CONTATO_LEAD,
+  ...TIPOS_MENSAGEM_CONFIRMACAO_DIA,
+]);
+
 export function houveMensagemHumanaRecente(
   mensagens: { direcao: string; respondidaPorIa?: boolean; criadoEm: Date; tipo?: string }[],
   agora: Date,
@@ -263,7 +275,7 @@ export function houveMensagemHumanaRecente(
     (m) =>
       m.direcao === "saida" &&
       !m.respondidaPorIa &&
-      m.tipo !== TIPO_MENSAGEM_PRIMEIRO_CONTATO_LEAD &&
+      !TIPOS_SAIDA_AUTOMATICA.has(m.tipo ?? "") &&
       m.criadoEm.getTime() >= limite
   );
 }
@@ -272,7 +284,7 @@ export function houveMensagemHumanaRecente(
 // aberta para a IA passa a "aguardando_humano"; nos demais estados nada muda.
 // Devolve o novo estado, ou null se não muda.
 export function estadoAposEcoHumano(estadoAtual: string): string | null {
-  return estadoAtual === "aberta" ? ESTADO_AGUARDANDO_HUMANO : null;
+  return estadoAtual === "aberta" || estadoAtual === ESTADO_REAGENDAMENTO ? ESTADO_AGUARDANDO_HUMANO : null;
 }
 
 interface MensagemHistorico {

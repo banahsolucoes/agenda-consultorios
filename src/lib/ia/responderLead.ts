@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { TIPO_MENSAGEM_PRIMEIRO_CONTATO_LEAD } from "@/lib/whatsapp/leadsPlanilha";
 import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
 import { prisma } from "@/lib/prisma";
@@ -13,6 +12,7 @@ import {
   MAX_RESPOSTAS_IA_POR_CONVERSA,
   RESUMO_LIMITE_IA,
   SAIDA_LEAD_SCHEMA,
+  TIPOS_SAIDA_AUTOMATICA,
   contarRespostasIa,
   houveMensagemHumanaRecente,
   iaLeadHabilitada,
@@ -101,7 +101,8 @@ export async function consultarHumanoRecente(conversaId: string, agora = new Dat
       conversaId,
       direcao: "saida",
       respondidaPorIa: false,
-      tipo: { not: TIPO_MENSAGEM_PRIMEIRO_CONTATO_LEAD }, // modelo automático da planilha (§10.17)
+      // Saídas automáticas (modelo da planilha §10.17, confirmação do dia §10.18).
+      tipo: { notIn: [...TIPOS_SAIDA_AUTOMATICA] },
       criadoEm: { gte: new Date(agora.getTime() - JANELA_HUMANO_RECENTE_MS) },
     },
     select: { direcao: true, respondidaPorIa: true, criadoEm: true, tipo: true },

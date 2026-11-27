@@ -283,8 +283,23 @@ describe("canal do consultório (Coexistência)", () => {
     expect(estadoAposEcoHumano("aguardando_humano")).toBeNull();
     expect(estadoAposEcoHumano("fechada")).toBeNull();
   });
+  it("eco do app no modo REAGENDAMENTO (§10.18) → aguardando_humano", () => {
+    expect(estadoAposEcoHumano("reagendamento")).toBe("aguardando_humano");
+  });
 
   const livre = { ehPacienteCadastrado: false, houveHumanoRecente: false, somenteTeste: false, ehNumeroTeste: false };
+
+  it("modo REAGENDAMENTO: paciente cadastrado, aviso de 30 min e somente teste não travam; humano recente trava", () => {
+    const reag = {
+      ...livre,
+      ehPacienteCadastrado: true,
+      somenteTeste: true,
+      houveLembrete30minRecente: true,
+      modoReagendamento: true,
+    };
+    expect(motivoBloqueioCanalLead(reag)).toBeNull();
+    expect(motivoBloqueioCanalLead({ ...reag, houveHumanoRecente: true })).toBe("humano_recente");
+  });
 
   it("sem trava → IA responde", () => {
     expect(motivoBloqueioCanalLead(livre)).toBeNull();
@@ -349,6 +364,15 @@ describe("canal do consultório (Coexistência)", () => {
   describe("houveMensagemHumanaRecente", () => {
     const agora = new Date("2026-11-24T12:00:00Z");
     const horasAtras = (h: number) => new Date(agora.getTime() - h * 60 * 60 * 1000);
+
+    it.each(["confirmacao_sessao_dia", "confirmacao_dia_sim", "reagendamento_pergunta", "reagendamento_final"])(
+      "mensagem automática da confirmação do dia (%s) não conta como humano",
+      (tipo) => {
+        expect(
+          houveMensagemHumanaRecente([{ direcao: "saida", respondidaPorIa: false, criadoEm: horasAtras(1), tipo }], agora)
+        ).toBe(false);
+      }
+    );
 
     it("saída humana (eco ou inbox) há menos de 24h conta", () => {
       expect(

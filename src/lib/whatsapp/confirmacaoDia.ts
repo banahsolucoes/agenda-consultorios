@@ -1,0 +1,254 @@
+import { TIMEZONE, componentesSP } from "@/lib/timezone";
+import { normalizarTelefoneE164 } from "@/lib/whatsapp/telefone";
+
+// Confirmação do dia pelo número do consultório (ARCHITECTURE.md §10.18).
+// Arquivo sem Prisma e sem rede de propósito: só regras puras, testadas em
+// confirmacaoDia.test.ts. Banco + envio ficam em confirmacaoDiaEnvio.ts.
+
+export const TEMPLATE_CONFIRMACAO_DIA = "confirmacao_sessao_dia";
+
+// MensagemWhatsapp.tipo das mensagens automáticas deste fluxo. Nenhuma conta
+// como "humano recente" para as travas do canal LEAD (§10.15).
+export const TIPO_MENSAGEM_CONFIRMACAO_DIA = "confirmacao_sessao_dia"; // o modelo
+export const TIPO_MENSAGEM_CONFIRMACAO_DIA_SIM = "confirmacao_dia_sim"; // as 3 mensagens do SIM
+export const TIPO_MENSAGEM_REAGENDAMENTO_PERGUNTA = "reagendamento_pergunta"; // 1ª fala depois do NÃO
+export const TIPO_MENSAGEM_REAGENDAMENTO_FINAL = "reagendamento_final"; // 2ª fala, antes do humano
+export const TIPOS_MENSAGEM_CONFIRMACAO_DIA = [
+  TIPO_MENSAGEM_CONFIRMACAO_DIA,
+  TIPO_MENSAGEM_CONFIRMACAO_DIA_SIM,
+  TIPO_MENSAGEM_REAGENDAMENTO_PERGUNTA,
+  TIPO_MENSAGEM_REAGENDAMENTO_FINAL,
+] as const;
+
+// ConversaWhatsapp.estado depois de um NÃO: a próxima mensagem da pessoa é a
+// preferência de dia/período.
+export const ESTADO_REAGENDAMENTO = "reagendamento";
+
+export type RespostaConfirmacao = "SIM" | "NAO";
+
+// WHATSAPP_CONFIRMACAO_DIA_ATIVA: só "true" libera o envio. Desligada, o modal
+// mostra a prévia e não envia. As respostas aos modelos já enviados continuam
+// sendo tratadas.
+export function confirmacaoDiaAtiva(env: Record<string, string | undefined>): boolean {
+  return env.WHATSAPP_CONFIRMACAO_DIA_ATIVA === "true";
+}
+
+// ---------------------------------------------------------------------------
+// Formatos ({{2}}, {{3}}, {{4}})
+
+// "28/11 (sexta-feira)", sem asteriscos (o modelo já tem), calendário de SP.
+export function formatarDataConfirmacaoDia(data: Date): string {
+  const diaMes = data.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: TIMEZONE });
+  const diaSemana = data.toLocaleDateString("pt-BR", { weekday: "long", timeZone: TIMEZONE }).toLowerCase();
+  return `${diaMes} (${diaSemana})`;
+}
+
+function horaMinutoComH(h: number, m: number): string {
+  return m === 0 ? `${h}h` : `${h}h${String(m).padStart(2, "0")}`;
+}
+
+// "14h30"; "15h" quando os minutos são 00. Horário de SP.
+export function formatarHoraConfirmacaoDia(data: Date): string {
+  const c = componentesSP(data);
+  return horaMinutoComH(c.hora, c.minuto);
+}
+
+// Clinica.horarioLimiteConfirmacao ("17:00") → "17h"; "17:30" → "17h30".
+// null se o valor salvo não for HH:mm.
+export function formatarHorarioLimite(valor: string): string | null {
+  const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(valor.trim());
+  if (!m) return null;
+  return horaMinutoComH(Number(m[1]), Number(m[2]));
+}
+
+// ---------------------------------------------------------------------------
+// Textos (precisam bater exatamente com o aprovado / pedido)
+
+const TEXTO_MODELO =
+  "Oiê, {{1}}! Tudo bem? 🌸\n\nEstamos passando para confirmar a sua sessão com a Dra. Pâmela Rachid no dia *{{2}}*, às *{{3}}*. 🗓\n\nPodemos confirmar? ✅\n\n⚠️ *Importante:* caso não haja confirmação até hoje, às *{{4}}*, o horário será automaticamente cancelado.";
+
+export function parametrosModeloConfirmacaoDia(p: {
+  primeiroNome: string;
+  data: string;
+  hora: string;
+  limite: string;
+}): string[] {
+  return [p.primeiroNome, p.data, p.hora, p.limite];
+}
+
+// Texto gravado no histórico: o corpo do modelo com as variáveis preenchidas.
+export function textoModeloConfirmacaoDia(parametros: string[]): string {
+  return parametros.reduce((t, valor, i) => t.split(`{{${i + 1}}}`).join(valor), TEXTO_MODELO);
+}
+
+export function textoSessaoConfirmada(data: string, hora: string): string {
+  return `Sessão confirmada! 💜 Te esperamos no dia ${data}, às ${hora}.`;
+}
+
+export const TEXTO_POLITICA_ATENDIMENTO = `📍 *Política de Atendimento*
+
+1. Confirmação e Cancelamento
+* Se houver confirmação e não comparecimento, ou cancelamento com menos de 24h de antecedência, a sessão será considerada como realizada.
+
+2. Disponibilidade de Agenda
+* Os atendimentos acontecem de segunda a quinta-feira, das 8h às 18h.
+* As reposições devem respeitar essa disponibilidade de horários.
+
+3. Orientações para Sessões Online
+* O link de acesso será enviado antes do horário agendado.
+* É tolerado até 5 minutos de atraso; após esse tempo, a sessão será realizada apenas com o tempo restante.
+* Garanta que o ambiente esteja preparado:
+    •    Boa conexão de internet;
+    •    Posição sentada, a 90°, com o celular ou computador sobre a mesa (evite segurar nas mãos ou apoiar no colo);
+    •    Ambiente silencioso e iluminado;
+    •    Bateria carregada do aparelho eletrônico.
+
+4. Orientações para Sessões Presenciais
+* Chegue com pelo menos 15 minutos de antecedência, considerando fila na recepção e estacionamento.
+* A pontualidade é essencial para não comprometer o tempo da sessão e o atendimento dos pacientes seguintes.
+
+⸻
+
+Essas orientações garantem que sua sessão seja produtiva, eficaz e satisfatória, preservando o tempo e a qualidade de ambas as partes.
+
+✨ Agradecemos sua compreensão.
+Ao confirmar a sessão, você declara estar ciente destas orientações. 💬`;
+
+export const TEXTO_VALIDADE_PACOTE = `⏳ *Validade do seu pacote de sessões*
+
+Os pacotes têm prazo de validade, contado a partir da data do pagamento:
+• Plano mensal: 30 dias
+• Plano bimestral: 60 dias
+• Plano trimestral: 90 dias
+
+Para o tratamento trazer resultado, as sessões precisam acontecer *toda semana*. As sessões não realizadas dentro do prazo do pacote *expiram* e são consideradas realizadas, sem possibilidade de reposição depois do vencimento.
+
+Por isso, sempre que precisar remarcar, fale com a gente o quanto antes para encaixarmos dentro do prazo 😊`;
+
+// As 3 mensagens do SIM, nesta ordem.
+export function mensagensRespostaSim(data: string, hora: string): string[] {
+  return [textoSessaoConfirmada(data, hora), TEXTO_POLITICA_ATENDIMENTO, TEXTO_VALIDADE_PACOTE];
+}
+
+export function textoReagendamentoPergunta(primeiroNome: string): string {
+  return `Sem problemas, ${primeiroNome}! 😊 Quais dias e períodos (manhã ou tarde) ficam melhores para você? Lembrando que atendemos de segunda a quinta-feira, das 8h às 18h.`;
+}
+
+export const TEXTO_REAGENDAMENTO_FINAL =
+  "Perfeito! Vamos analisar a agenda da Dra. Pâmela e já te passamos um novo horário 😊";
+
+// ---------------------------------------------------------------------------
+// Critério da prévia
+
+export interface AgendamentoCandidato {
+  status: string;
+  confirmada: boolean;
+  arquivada: boolean;
+  pacienteId: string | null;
+  confirmacaoDiaEnviadaEm: Date | null;
+  telefonePaciente: string | null;
+}
+
+// Motivo de ficar de fora, ou null se recebe a confirmação. Critério:
+// AGENDADA, não confirmada, não arquivada, com paciente (exclui mentoria),
+// com telefone válido e sem confirmação já enviada.
+export function motivoForaConfirmacaoDia(a: AgendamentoCandidato): string | null {
+  if (!a.pacienteId) return "mentoria (sem paciente)";
+  if (a.status === "CANCELADA") return "cancelada";
+  if (a.status !== "AGENDADA") return `status ${a.status}`;
+  if (a.arquivada) return "arquivada";
+  if (a.confirmada) return "já confirmada";
+  if (a.confirmacaoDiaEnviadaEm) return "já recebeu confirmação";
+  const tel = a.telefonePaciente?.trim();
+  if (!tel) return "sem telefone";
+  if (!normalizarTelefoneE164(tel)) return "telefone inválido";
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Casamento da resposta
+
+const PREFIXO_PAYLOAD = "CONFDIA";
+
+// Payload de cada botão do modelo: índice 0 = SIM, 1 = NÃO.
+export function payloadsBotoesConfirmacaoDia(agendamentoId: string): string[] {
+  return [`${PREFIXO_PAYLOAD}:SIM:${agendamentoId}`, `${PREFIXO_PAYLOAD}:NAO:${agendamentoId}`];
+}
+
+export function lerPayloadConfirmacaoDia(
+  payload: string | null | undefined
+): { resposta: RespostaConfirmacao; agendamentoId: string } | null {
+  const m = /^CONFDIA:(SIM|NAO):(.+)$/.exec((payload ?? "").trim());
+  return m ? { resposta: m[1] as RespostaConfirmacao, agendamentoId: m[2] } : null;
+}
+
+// Clique no botão sem payload nosso (ex.: payload padrão = texto do botão).
+export function respostaPeloTextoDoBotao(texto: string): RespostaConfirmacao | null {
+  const t = normalizarResposta(texto);
+  if (t === "sim") return "SIM";
+  if (t === "nao") return "NAO";
+  return null;
+}
+
+function normalizarResposta(texto: string): string {
+  return texto
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s👍]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const RESPOSTAS_SIM = new Set(["sim", "confirmo", "confirmado", "confirmada", "pode ser", "pode confirmar", "👍"]);
+const RESPOSTAS_NAO = new Set(["nao", "nao posso", "remarcar", "quero remarcar", "preciso remarcar"]);
+
+// Resposta digitada a uma confirmação pendente. Lista fechada, frase inteira
+// (sem acento, minúsculas, sem pontuação): "sim, mas…" não é SIM.
+export function classificarRespostaDigitada(texto: string): RespostaConfirmacao | null {
+  const t = normalizarResposta(texto);
+  if (!t) return null;
+  if (RESPOSTAS_SIM.has(t) || /^👍+$/u.test(t.replace(/\s/g, ""))) return "SIM";
+  if (RESPOSTAS_NAO.has(t)) return "NAO";
+  return null;
+}
+
+export interface EstadoConfirmacao {
+  status: string;
+  arquivada: boolean;
+  inicio: Date;
+  confirmacaoDiaEnviadaEm: Date | null;
+  confirmacaoDiaResposta: string | null;
+}
+
+export type DecisaoResposta =
+  | { acao: "confirmar" }
+  | { acao: "reagendar" }
+  | { acao: "ignorar" } // mesma resposta de novo
+  | { acao: "notificar"; motivo: string };
+
+// O que fazer com um SIM/NÃO para este agendamento. `modeloAtual` = o modelo
+// respondido é o último enviado para a sessão (false = resposta a um modelo
+// anterior a uma mudança de horário).
+export function decidirRespostaConfirmacao(
+  ag: EstadoConfirmacao,
+  resposta: RespostaConfirmacao,
+  agora: Date,
+  modeloAtual = true
+): DecisaoResposta {
+  if (!ag.confirmacaoDiaEnviadaEm || !modeloAtual) {
+    return { acao: "notificar", motivo: "o horário da sessão mudou depois do envio da confirmação" };
+  }
+  if (ag.confirmacaoDiaResposta) {
+    return ag.confirmacaoDiaResposta === resposta
+      ? { acao: "ignorar" }
+      : { acao: "notificar", motivo: `mudou a resposta (antes ${ag.confirmacaoDiaResposta === "SIM" ? "SIM" : "NÃO"})` };
+  }
+  if (ag.status !== "AGENDADA" || ag.arquivada) {
+    return { acao: "notificar", motivo: `a sessão não está mais agendada (${ag.status})` };
+  }
+  if (ag.inicio.getTime() <= agora.getTime()) {
+    return { acao: "notificar", motivo: "a sessão já começou ou já passou" };
+  }
+  return resposta === "SIM" ? { acao: "confirmar" } : { acao: "reagendar" };
+}

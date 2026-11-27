@@ -4,6 +4,7 @@ import { getUsuarioLogado } from "@/lib/auth";
 import { pode } from "@/lib/permissoes";
 import { registrarLog } from "@/lib/auditoria";
 import { enfileirar } from "@/lib/sincronizacao";
+import { camposAoMudarInicio } from "@/lib/agendamentoInicio";
 import { validarCadenciaLote } from "@/lib/conflitoSemana";
 import {
   ErroCadencia,
@@ -48,7 +49,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   // Leitura, validação e escrita na mesma transação, sob o lock do paciente
   // (D9) — tudo ou nada.
   let corteNumero: number | null = null;
-  const movimentos: { sessao: { id: string; googleEventId: string | null }; novaData: Date }[] = [];
+  const movimentos: { sessao: { id: string; googleEventId: string | null; inicio: Date }; novaData: Date }[] = [];
   try {
     await prisma.$transaction(async (tx) => {
       await travarPaciente(tx, pacienteId);
@@ -95,7 +96,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       for (const mov of movimentos) {
         await tx.agendamento.update({
           where: { id: mov.sessao.id },
-          data: { inicio: mov.novaData, status: "AGENDADA" },
+          // Início mudou → perde a confirmação (camposAoMudarInicio, §10.18).
+          data: { inicio: mov.novaData, status: "AGENDADA", ...camposAoMudarInicio(mov.sessao.inicio, mov.novaData) },
         });
       }
       if (conflitos.length > 0 && forcar) {

@@ -18,6 +18,7 @@ import { registrarLog } from "@/lib/auditoria";
 import { statusLabel } from "@/lib/labels";
 import { pode } from "@/lib/permissoes";
 import { validarStatusSessao } from "@/lib/validacaoSessao";
+import { camposAoMudarInicio } from "@/lib/agendamentoInicio";
 
 // Sessões nesses status são somente-leitura — nem data/horário nem tipo de
 // atendimento podem mudar.
@@ -296,6 +297,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
         {
           id: sessao.id,
           numeroSessao: sessao.numeroSessao,
+          inicioAntigo: sessao.inicio,
           novoInicio: novaData,
           duracaoMin: sessao.duracaoMin,
           googleEventId: sessao.googleEventId,
@@ -304,6 +306,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
         ...irmas.map((irma) => ({
           id: irma.id,
           numeroSessao: irma.numeroSessao,
+          inicioAntigo: irma.inicio,
           novoInicio: novoInicioIrma(irma),
           duracaoMin: irma.duracaoMin,
           googleEventId: irma.googleEventId,
@@ -355,13 +358,15 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
           );
           if (conflitos.length > 0 && !forcar) throw new ErroCadencia(conflitos);
 
+          // Início mudou → perde a confirmação (camposAoMudarInicio, §10.18).
           for (const mov of movimentos) {
+            const perda = camposAoMudarInicio(mov.inicioAntigo, mov.novoInicio);
             await tx.agendamento.update({
               where: { id: mov.id },
               data:
                 mov.id === sessao.id
-                  ? { inicio: mov.novoInicio, status: "AGENDADA" }
-                  : { inicio: mov.novoInicio },
+                  ? { inicio: mov.novoInicio, status: "AGENDADA", ...perda }
+                  : { inicio: mov.novoInicio, ...perda },
             });
           }
           if (conflitos.length > 0 && forcar) {
@@ -443,7 +448,8 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
         );
         if (conflitos.length > 0 && !forcar) throw new ErroCadencia(conflitos);
         const upd = await tx.agendamento.update({
-          where: { id }, data: { inicio: novaData, status: "AGENDADA" },
+          // Início mudou → perde a confirmação (camposAoMudarInicio, §10.18).
+          where: { id }, data: { inicio: novaData, status: "AGENDADA", ...camposAoMudarInicio(sessao.inicio, novaData) },
         });
         if (conflitos.length > 0 && forcar) {
           await registrarExcecaoCadencia(tx, {

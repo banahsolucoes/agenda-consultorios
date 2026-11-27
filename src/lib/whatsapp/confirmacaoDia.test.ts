@@ -1,0 +1,200 @@
+import { describe, expect, it } from "vitest";
+import {
+  TEXTO_POLITICA_ATENDIMENTO,
+  TEXTO_VALIDADE_PACOTE,
+  classificarRespostaDigitada,
+  confirmacaoDiaAtiva,
+  decidirRespostaConfirmacao,
+  formatarDataConfirmacaoDia,
+  formatarHoraConfirmacaoDia,
+  formatarHorarioLimite,
+  lerPayloadConfirmacaoDia,
+  mensagensRespostaSim,
+  motivoForaConfirmacaoDia,
+  parametrosModeloConfirmacaoDia,
+  payloadsBotoesConfirmacaoDia,
+  respostaPeloTextoDoBotao,
+  textoModeloConfirmacaoDia,
+  textoReagendamentoPergunta,
+} from "./confirmacaoDia";
+
+const sexta1430 = new Date("2026-11-27T17:30:00Z"); // 27/11 14:30 em SP
+const segunda15h = new Date("2026-11-30T18:00:00Z"); // 30/11 15:00 em SP
+
+describe("formatos", () => {
+  it("{{2}} = dd/mm (dia da semana), sem asteriscos", () => {
+    expect(formatarDataConfirmacaoDia(sexta1430)).toBe("27/11 (sexta-feira)");
+    expect(formatarDataConfirmacaoDia(segunda15h)).toBe("30/11 (segunda-feira)");
+  });
+
+  it("{{2}} usa o calendário de SP (23h30 de SP já é o dia seguinte em UTC)", () => {
+    expect(formatarDataConfirmacaoDia(new Date("2026-11-28T02:30:00Z"))).toBe("27/11 (sexta-feira)");
+  });
+
+  it("{{3}} = 14h30 / 15h / 8h05", () => {
+    expect(formatarHoraConfirmacaoDia(sexta1430)).toBe("14h30");
+    expect(formatarHoraConfirmacaoDia(segunda15h)).toBe("15h");
+    expect(formatarHoraConfirmacaoDia(new Date("2026-11-30T11:05:00Z"))).toBe("8h05");
+  });
+
+  it("{{4}} = horário limite 17:00 → 17h, 17:30 → 17h30, inválido → null", () => {
+    expect(formatarHorarioLimite("17:00")).toBe("17h");
+    expect(formatarHorarioLimite("17:30")).toBe("17h30");
+    expect(formatarHorarioLimite("09:00")).toBe("9h");
+    expect(formatarHorarioLimite("17h")).toBeNull();
+    expect(formatarHorarioLimite("")).toBeNull();
+  });
+});
+
+describe("textos", () => {
+  it("modelo preenchido bate com o corpo aprovado", () => {
+    const params = parametrosModeloConfirmacaoDia({ primeiroNome: "Ana", data: "28/11 (sexta-feira)", hora: "14h30", limite: "17h" });
+    expect(params).toEqual(["Ana", "28/11 (sexta-feira)", "14h30", "17h"]);
+    expect(textoModeloConfirmacaoDia(params)).toBe(
+      "Oiê, Ana! Tudo bem? 🌸\n\nEstamos passando para confirmar a sua sessão com a Dra. Pâmela Rachid no dia *28/11 (sexta-feira)*, às *14h30*. 🗓\n\nPodemos confirmar? ✅\n\n⚠️ *Importante:* caso não haja confirmação até hoje, às *17h*, o horário será automaticamente cancelado."
+    );
+  });
+
+  it("valor com $ não quebra a substituição", () => {
+    expect(textoModeloConfirmacaoDia(["$&", "d", "h", "l"])).toContain("Oiê, $&!");
+  });
+
+  it("SIM: 3 mensagens na ordem (confirmada, política, validade)", () => {
+    const msgs = mensagensRespostaSim("28/11 (sexta-feira)", "14h30");
+    expect(msgs[0]).toBe("Sessão confirmada! 💜 Te esperamos no dia 28/11 (sexta-feira), às 14h30.");
+    expect(msgs[1]).toBe(TEXTO_POLITICA_ATENDIMENTO);
+    expect(msgs[2]).toBe(TEXTO_VALIDADE_PACOTE);
+    expect(TEXTO_POLITICA_ATENDIMENTO.startsWith("📍 *Política de Atendimento*\n\n1. Confirmação e Cancelamento")).toBe(true);
+    expect(TEXTO_POLITICA_ATENDIMENTO.endsWith("Ao confirmar a sessão, você declara estar ciente destas orientações. 💬")).toBe(true);
+    expect(TEXTO_VALIDADE_PACOTE.startsWith("⏳ *Validade do seu pacote de sessões*")).toBe(true);
+    expect(TEXTO_VALIDADE_PACOTE.endsWith("encaixarmos dentro do prazo 😊")).toBe(true);
+  });
+
+  it("reagendamento: 1ª fala com o primeiro nome", () => {
+    expect(textoReagendamentoPergunta("Ana")).toBe(
+      "Sem problemas, Ana! 😊 Quais dias e períodos (manhã ou tarde) ficam melhores para você? Lembrando que atendemos de segunda a quinta-feira, das 8h às 18h."
+    );
+  });
+});
+
+describe("trava", () => {
+  it("só 'true' liga", () => {
+    expect(confirmacaoDiaAtiva({})).toBe(false);
+    expect(confirmacaoDiaAtiva({ WHATSAPP_CONFIRMACAO_DIA_ATIVA: "1" })).toBe(false);
+    expect(confirmacaoDiaAtiva({ WHATSAPP_CONFIRMACAO_DIA_ATIVA: "true" })).toBe(true);
+  });
+});
+
+describe("motivoForaConfirmacaoDia (critério da prévia)", () => {
+  const ok = {
+    status: "AGENDADA",
+    confirmada: false,
+    arquivada: false,
+    pacienteId: "p1",
+    confirmacaoDiaEnviadaEm: null,
+    telefonePaciente: "(11) 98765-4321",
+  };
+
+  it("elegível → null", () => {
+    expect(motivoForaConfirmacaoDia(ok)).toBeNull();
+  });
+
+  it.each([
+    [{ pacienteId: null }, "mentoria (sem paciente)"],
+    [{ status: "CANCELADA" }, "cancelada"],
+    [{ status: "REAGENDADA" }, "status REAGENDADA"],
+    [{ status: "REALIZADA" }, "status REALIZADA"],
+    [{ arquivada: true }, "arquivada"],
+    [{ confirmada: true }, "já confirmada"],
+    [{ confirmacaoDiaEnviadaEm: new Date() }, "já recebeu confirmação"],
+    [{ telefonePaciente: null }, "sem telefone"],
+    [{ telefonePaciente: "  " }, "sem telefone"],
+    [{ telefonePaciente: "123" }, "telefone inválido"],
+  ])("%o → %s", (mudanca, motivo) => {
+    expect(motivoForaConfirmacaoDia({ ...ok, ...mudanca })).toBe(motivo);
+  });
+});
+
+describe("casamento da resposta", () => {
+  it("payload dos botões: SIM no índice 0, NÃO no 1, ida e volta", () => {
+    const [sim, nao] = payloadsBotoesConfirmacaoDia("ag-123");
+    expect(lerPayloadConfirmacaoDia(sim)).toEqual({ resposta: "SIM", agendamentoId: "ag-123" });
+    expect(lerPayloadConfirmacaoDia(nao)).toEqual({ resposta: "NAO", agendamentoId: "ag-123" });
+    expect(lerPayloadConfirmacaoDia("SIM")).toBeNull();
+    expect(lerPayloadConfirmacaoDia(null)).toBeNull();
+  });
+
+  it("texto do botão sem payload nosso", () => {
+    expect(respostaPeloTextoDoBotao("SIM")).toBe("SIM");
+    expect(respostaPeloTextoDoBotao("NÃO")).toBe("NAO");
+    expect(respostaPeloTextoDoBotao("Talvez")).toBeNull();
+  });
+
+  it.each([
+    ["sim", "SIM"],
+    ["Sim!", "SIM"],
+    ["SIM.", "SIM"],
+    ["Confirmo", "SIM"],
+    ["pode ser", "SIM"],
+    ["Pode confirmar 😊", "SIM"],
+    ["👍", "SIM"],
+    ["👍👍", "SIM"],
+    ["não", "NAO"],
+    ["Nao", "NAO"],
+    ["não posso", "NAO"],
+    ["Remarcar", "NAO"],
+    ["preciso remarcar", "NAO"],
+  ])("digitado %s → %s", (texto, esperado) => {
+    expect(classificarRespostaDigitada(texto)).toBe(esperado);
+  });
+
+  it.each(["sim, mas posso mudar o horário?", "qual horário mesmo?", "ok", "", "não sei"])(
+    "digitado %j → não reconhecido",
+    (texto) => {
+      expect(classificarRespostaDigitada(texto)).toBeNull();
+    }
+  );
+});
+
+describe("decidirRespostaConfirmacao", () => {
+  const agora = new Date("2026-11-27T12:00:00Z");
+  const ag = {
+    status: "AGENDADA",
+    arquivada: false,
+    inicio: new Date("2026-11-28T17:30:00Z"),
+    confirmacaoDiaEnviadaEm: new Date("2026-11-27T11:00:00Z"),
+    confirmacaoDiaResposta: null,
+  };
+
+  it("pendente: SIM confirma, NÃO reagenda", () => {
+    expect(decidirRespostaConfirmacao(ag, "SIM", agora)).toEqual({ acao: "confirmar" });
+    expect(decidirRespostaConfirmacao(ag, "NAO", agora)).toEqual({ acao: "reagendar" });
+  });
+
+  it("SIM duplicado → ignora (não reenvia nada)", () => {
+    expect(decidirRespostaConfirmacao({ ...ag, confirmacaoDiaResposta: "SIM" }, "SIM", agora)).toEqual({ acao: "ignorar" });
+  });
+
+  it("NÃO duplicado → ignora", () => {
+    expect(decidirRespostaConfirmacao({ ...ag, confirmacaoDiaResposta: "NAO" }, "NAO", agora)).toEqual({ acao: "ignorar" });
+  });
+
+  it("mudou a resposta → avisa a equipe", () => {
+    expect(decidirRespostaConfirmacao({ ...ag, confirmacaoDiaResposta: "SIM" }, "NAO", agora).acao).toBe("notificar");
+  });
+
+  it("início mudou depois do envio (EnviadaEm zerado) → avisa, não confirma", () => {
+    const d = decidirRespostaConfirmacao({ ...ag, confirmacaoDiaEnviadaEm: null }, "SIM", agora);
+    expect(d).toEqual({ acao: "notificar", motivo: "o horário da sessão mudou depois do envio da confirmação" });
+  });
+
+  it("resposta a um modelo antigo (reenviado após mudar o horário) → avisa", () => {
+    expect(decidirRespostaConfirmacao(ag, "SIM", agora, false).acao).toBe("notificar");
+  });
+
+  it("sessão cancelada, arquivada ou já passada → avisa", () => {
+    expect(decidirRespostaConfirmacao({ ...ag, status: "CANCELADA" }, "SIM", agora).acao).toBe("notificar");
+    expect(decidirRespostaConfirmacao({ ...ag, arquivada: true }, "SIM", agora).acao).toBe("notificar");
+    expect(decidirRespostaConfirmacao(ag, "SIM", new Date("2026-11-28T18:00:00Z")).acao).toBe("notificar");
+  });
+});

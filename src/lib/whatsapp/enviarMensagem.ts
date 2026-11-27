@@ -83,7 +83,10 @@ export async function enviarTemplateCorpo(
   telefoneBruto: string,
   nomeTemplate: string,
   parametrosCorpo: string[],
-  canal?: CanalWhatsAppResolvido
+  canal?: CanalWhatsAppResolvido,
+  // Payload de cada botão de resposta rápida do modelo, na ordem (índice 0, 1…).
+  // A Meta devolve esse valor em `button.payload` quando a pessoa clica.
+  payloadsBotoes: string[] = []
 ): Promise<EnviarMensagemLivreResultado> {
   return postarMensagem(
     `template ${nomeTemplate}`,
@@ -95,6 +98,12 @@ export async function enviarTemplateCorpo(
         language: { code: "pt_BR" },
         components: [
           { type: "body", parameters: parametrosCorpo.map((text) => ({ type: "text", text })) },
+          ...payloadsBotoes.map((payload, i) => ({
+            type: "button",
+            sub_type: "quick_reply",
+            index: String(i),
+            parameters: [{ type: "payload", payload }],
+          })),
         ],
       },
     },

@@ -44,6 +44,13 @@ Confirmadas no código (não são preferência — quebrar isso é bug):
 
 Relações principais: `Clinica 1—N {Usuario, Paciente, TipoSessao, HorarioTrabalho, Anexo, Tarefa, LogAuditoria, Agendamento, SincronizacaoPendente}`; `Paciente 1—N {Pacote, Agendamento, Consentimento, Anexo, Tarefa}`; `Pacote 1—N Agendamento`; `MentoriaAluno 1—N Agendamento` (reunião avulsa de mentorado, 2026-08-05).
 
+**Regra: sessão que muda de data/horário perde a confirmação (2026-11-27).** Sempre que `Agendamento.inicio` muda, o mesmo update zera `confirmada`, `confirmacaoDiaEnviadaEm`, `confirmacaoDiaRespostaEm`, `confirmacaoDiaResposta` e `lembrete30EnviadoEm` (a sessão pode receber de novo a confirmação do dia, §10.18, e o aviso de 30 min, §10.16, no horário novo). Só quando o início realmente muda (`inicioAntigo.getTime() !== inicioNovo.getTime()`): mudar duração, tipo, status ou outro campo não mexe na confirmação. Função única `camposAoMudarInicio(inicioAntigo, inicioNovo)` (`src/lib/agendamentoInicio.ts`, teste em `agendamentoInicio.test.ts`), espalhada no `data` de:
+- `PATCH /api/sessoes/[id]` — mover "esta" (arrastar na agenda, popup e painel do paciente usam esta rota) e "esta e as futuras" (âncora e cada irmã, com o início antigo de cada uma);
+- `POST /api/pacientes/[id]/empurrar`;
+- `POST /api/pacientes/[id]/adiar` ("Trazer").
+
+`sessoes/lote` só muda status (não toca no início) e não entra. Criação (`pacotes`, `agendamentos/mentoria`) não é mudança. Não há sincronização Google → banco do início (o cron noturno só loga divergência). O ✅ some do título do evento porque esses três pontos já enfileiram `CALENDAR_ATUALIZAR` para as sessões movidas e o worker relê `confirmada` (`construirTitulo`).
+
 ## 4. Mapa de rotas de API (`src/app/api/`)
 
 Toda rota exige `getUsuarioLogado()` (401 se ausente) exceto onde marcado "público". `PERMISSÃO: NONE` = sem checagem de capacidade além de autenticação + escopo de clínica.
@@ -99,6 +106,7 @@ Toda rota exige `getUsuarioLogado()` (401 se ausente) exceto onde marcado "públ
 | GET | `/api/whatsapp/conversas/[id]/mensagens` | `whatsapp/conversas/[id]/mensagens/route.ts` | Histórico completo de uma conversa | `atenderWhatsapp` |
 | POST | `/api/whatsapp/conversas/[id]/enviar` | `whatsapp/conversas/[id]/enviar/route.ts` | Envio manual de mensagem livre pelo inbox | `atenderWhatsapp` |
 | POST | `/api/whatsapp/conversas/[id]/template` | `whatsapp/conversas/[id]/template/route.ts` | Envia o template `confirmacao_agenda` pra iniciar contato quando a janela de 24h está fechada | `atenderWhatsapp` |
+| GET/POST | `/api/whatsapp/confirmacao-dia` | `whatsapp/confirmacao-dia/route.ts` | Confirmação do dia (§10.18): prévia do dia (GET `?data=`) e envio do modelo `confirmacao_sessao_dia` pelo canal do consultório (POST `{data}`, só com `WHATSAPP_CONFIRMACAO_DIA_ATIVA=true`) | `atenderWhatsapp` |
 | POST | `/api/whatsapp/conectar` | `whatsapp/conectar/route.ts` | Fim do Embedded Signup da Meta (Coexistência, 2026-11-06): troca o `code` por access token e cria um `CanalWhatsApp` novo **inativo e sem webhook** para a clínica logada — ver §10.12 | `conectarWhatsapp` (só ADMIN) |
 | GET | `/api/cron/whatsapp-lembretes` | `cron/whatsapp-lembretes/route.ts` | Uma execução diária cobrindo 2 critérios: template `confirmacao_agenda` (~48h antes, Meta) + link do Meet pra sessão de hoje (texto livre, dentro da janela de 24h) — fundidos numa rota só por limite de cron do plano Vercel (2026-07-24) — ver seção 10; ambos os critérios filtram por clínica ter WhatsApp configurado (`CLINICA_TEM_WHATSAPP_CONFIGURADO`, 2026-09-17, ver §9) | `CRON_SECRET` |
 
@@ -317,12 +325,13 @@ Migration `20260724110000_add_whatsapp_conversas_mensagens` aplicada manualmente
 
 ### 10.4 Variáveis de ambiente
 
-`WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_LEAD_TESTE_NUMEROS` (2026-11-06, §10.13), `WHATSAPP_IA_LEAD_ATIVA` e `APP_URL` (2026-11-06, §10.14), `WHATSAPP_LEAD_CANAL_SOMENTE_TESTE` (2026-11-24, §10.15), `WHATSAPP_LEMBRETE_30MIN_ATIVO` e `WHATSAPP_LEMBRETE_30MIN_SOMENTE_TESTE` (2026-11-26, §10.16), `WHATSAPP_LEADS_PLANILHA_ATIVO`, `WHATSAPP_LEADS_PLANILHA_SOMENTE_TESTE` e `GOOGLE_SERVICE_ACCOUNT_JSON` (2026-11-26, §10.17) — chaves em `.env.example` (sem valores), `.env` real segue fora do controle de versão. Configuradas também em produção via `vercel env add ... production` (não sincronizadas automaticamente do `.env` — mesmo padrão do `CRON_SECRET`).
+`WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_LEAD_TESTE_NUMEROS` (2026-11-06, §10.13), `WHATSAPP_IA_LEAD_ATIVA` e `APP_URL` (2026-11-06, §10.14), `WHATSAPP_LEAD_CANAL_SOMENTE_TESTE` (2026-11-24, §10.15), `WHATSAPP_LEMBRETE_30MIN_ATIVO` e `WHATSAPP_LEMBRETE_30MIN_SOMENTE_TESTE` (2026-11-26, §10.16), `WHATSAPP_LEADS_PLANILHA_ATIVO`, `WHATSAPP_LEADS_PLANILHA_SOMENTE_TESTE` e `GOOGLE_SERVICE_ACCOUNT_JSON` (2026-11-26, §10.17), `WHATSAPP_CONFIRMACAO_DIA_ATIVA` (2026-11-27, §10.18) e `WHATSAPP_LEMBRETE_48H_ATIVO` (2026-11-27, §10.5) — chaves em `.env.example` (sem valores), `.env` real segue fora do controle de versão. Configuradas também em produção via `vercel env add ... production` (não sincronizadas automaticamente do `.env` — mesmo padrão do `CRON_SECRET`).
 
 ### 10.5 Envio de saída — lembrete de confirmação (2026-07-24)
 
 Primeiro envio de saída implementado: lembrete automático do template utility `confirmacao_agenda` (aprovado pela Meta, `{{1}}=nome`, `{{2}}=data`, `{{3}}=hora`, botões Confirmar/Cancelar/Reagendar), disparado ~48h antes da sessão para quem ainda não confirmou. Responder aos botões do template (webhook `type: "button"`/`"interactive"`) já é recebido e persistido pelo webhook de entrada (§10.3), mas **não aciona nenhuma ação automática ainda** (não confirma a sessão sozinho) — isso é trabalho futuro.
 
+- **Desligado por padrão desde 2026-11-27** (substituído pela confirmação do dia, §10.18): `enviarLembretes48h` só roda com `WHATSAPP_LEMBRETE_48H_ATIVO = "true"`; ausente, a resposta do cron traz `lembretes48h: { ativo: false }`. A trava é por env (a rota não saiu do `vercel.json`) porque o mesmo cron roda o link do Meet do dia (§10.7), que **continua igual**.
 - **Campo de controle**: `Agendamento.lembreteWhatsappEnviadoEm` (`DateTime?`, nullable) — `null` até o envio dar certo; marca a hora do envio, nunca é resetado automaticamente (reenviar exigiria zerar manualmente).
 - **`src/lib/whatsapp/enviarTemplate.ts`**: `normalizarTelefoneE164()` — `Paciente.telefone` está salvo em formato inconsistente hoje (com/sem DDI, com/sem máscara; auditoria de 2026-07-24 encontrou 40/57 pacientes ativos já com DDI, 12/57 sem DDI, 2/57 com erro de digitação corrigidos manualmente — ver `scripts/corrigir-telefone-aarao.mjs`). A normalização só acontece em memória, na hora de montar o payload — nunca reescreve `Paciente.telefone`: dígitos com 10-11 caracteres levam prefixo `55` (assume Brasil); 12-13 dígitos (qualquer DDI) são usados como estão; qualquer outra contagem é tratada como inválido e o envio é pulado (sem tentar adivinhar). `enviarConfirmacaoAgenda({ clinicaId, pacienteId, telefone, nome, data, hora })` — assinatura em formato de objeto (não posicional) porque precisa de `clinicaId`/`pacienteId` para achar/criar a `ConversaWhatsapp` certa, respeitando o isolamento multi-tenant. Nunca lança: qualquer falha (telefone inválido, erro HTTP da Meta, erro de rede, erro ao persistir a mensagem depois de enviada com sucesso) volta como `{ sucesso: false, erro }`, logado internamente — quem chama decide o que fazer, sem derrubar o restante de um lote.
 - **`GET /api/cron/whatsapp-lembretes`**: mesmo padrão de proteção do cron de Google (`Authorization: Bearer <CRON_SECRET>`). **Só roda 1x/dia** (`0 12 * * *` = 09:00 BRT) — o plano Vercel em uso (Hobby) não permite cron mais frequente que diário (mesma restrição já documentada para o cron de Google, seção 9). Isso força a janela de busca a ser larga (24h-72h de antecedência, centrada nas 48h-alvo) em vez de estreita: a largura de 48h da janela cobre a distância de 24h entre execuções sem deixar buraco, e `lembreteWhatsappEnviadoEm` evita reenvio duplicado nas execuções seguintes em que o mesmo agendamento ainda cair dentro da janela. Filtra `status != CANCELADA`, `confirmada = false`, `lembreteWhatsappEnviadoEm = null`, paciente com telefone preenchido; responde um resumo (`avaliados`/`enviados`/`falharam`/`falhas[]`) — cada falha (telefone inválido, erro da Meta, etc.) é isolada e não impede os demais envios do lote.
@@ -524,6 +533,8 @@ Depois do `subscribed_apps`, com o canal ainda inativo, o webhook loga `canal de
 
 As flags de sempre continuam valendo antes disso (`WHATSAPP_IA_LEAD_ATIVA`, `WHATSAPP_IA_ATIVA`, estado `aguardando_humano`/`fechada`).
 
+**Confirmação do dia (2026-11-27, §10.18)**: antes destas travas, `processarMensagensLead` verifica se a mensagem é resposta à confirmação do dia (botão, texto digitado a uma confirmação pendente ou conversa em `estado "reagendamento"`). Se for, o fluxo é tratado em `after()` e a IA do lead não roda. O modo REAGENDAMENTO usa `motivoBloqueioCanalLead({ modoReagendamento: true })`: só `humano_recente` vale. As mensagens automáticas desse fluxo (e o modelo da planilha) não contam como humano (`TIPOS_SAIDA_AUTOMATICA`).
+
 **Inbox**
 
 - `POST .../enviar` e `POST .../template` resolvem o canal pela conversa (`canalDeEnvio`, `src/lib/whatsapp/canalConversa.ts` → `canalDeEnvioDaConversa` em `canal.ts`): conversa com `canalWhatsAppId` sai pelo `phoneNumberId`/`accessToken` desse canal, **independente de `ativo`** (`ativo` liga o webhook, não a resposta humana); sem canal, pelo número da agenda.
@@ -612,6 +623,47 @@ Variáveis: `{{1}}` = primeiro nome capitalizado (`maria clara` → `Maria`); va
 **Resposta da rota**: `{ ok, ativo, somenteTeste, linhasLidas, enviados, marcadas{texto: n}, escritasNaPlanilha, pulados{motivo: n}, falhas[{linha, erro}], interrompido, erro? }` — sem telefone nem nome (vai para o log do GitHub Actions).
 
 **Limitações**: (1) 131026 é o código que a Meta usa para "sem WhatsApp", mas ela também o usa para destinatário com app desatualizado ou que não aceitou os termos — esses casos também viram "SEM WHATSAPP". (2) A falha de entrega só é ligada à linha pelo `wamid` gravado; se a gravação no banco falhar depois do envio, o status não acha a linha (fica "ok"). (3) Se o lead já tinha conversa LEAD no canal (escreveu antes), ela é reaproveitada com os campos de lead; se estava `aguardando_humano`/`fechada`, a IA continua calada. (4) Pré-requisitos fora do código: criar a conta de serviço e a chave no Google Cloud, ativar a Google Sheets API no projeto dela, compartilhar a planilha com o `client_email` como Editor (o Workspace de pamelarachid.com.br pode exigir liberar compartilhamento externo) e o modelo `primeiro_contato_lead` aprovado na WABA do canal.
+
+### 10.18 Confirmação do dia pelo número do consultório (2026-11-27)
+
+Substitui o lembrete automático de 48h (§10.5, agora travado por env). A equipe escolhe um dia na agenda e o sistema manda o modelo `confirmacao_sessao_dia` pelo **canal do consultório** (`phoneNumberId 104795336055685`, `CanalWhatsApp cmwummqty000008l5mzjzo7io`). A resposta SIM/NÃO é tratada automaticamente.
+
+**Arquivos**: `src/lib/whatsapp/confirmacaoDia.ts` (regras puras: formatos, textos fixos, critério, casamento da resposta), `src/lib/whatsapp/confirmacaoDiaEnvio.ts` (prévia, envio, respostas, reagendamento), `src/lib/ia/resumirPreferencia.ts` + `src/lib/whatsapp/prompts/reagendamento-consultorio.md`, rota `GET/POST /api/whatsapp/confirmacao-dia` (`atenderWhatsapp`, `maxDuration 60`), `src/app/painel/ConfirmacaoDiaModal.tsx` (botão "Confirmação do dia" na barra de `AgendaCalendario.tsx`).
+
+**Botão e prévia**: o modal abre com amanhã (SP) e um `DatePickerSP`. `GET ?data=YYYY-MM-DD` devolve `{ ativa, avisadas[], foraDaLista[] (com motivo), erro? }`. `erro` aparece quando o canal do consultório não existe ou está inativo (as respostas não chegariam) ou quando `Clinica.horarioLimiteConfirmacao` não é HH:mm. "Enviar" chama `POST { data }` e mostra o resumo `{ enviados[], falhas[{nome, erro}] }`. A lista é sempre recalculada no servidor.
+
+**Critério** (`motivoForaConfirmacaoDia`): agendamento da clínica no dia (SP), `status AGENDADA` (REAGENDADA e outros aparecem como "fora (status X)"), `confirmada = false`, `arquivada = false`, com paciente (reunião de mentoria fica de fora), telefone válido (`normalizarTelefoneE164`) e `confirmacaoDiaEnviadaEm` nulo.
+
+**Envio**: só com `WHATSAPP_CONFIRMACAO_DIA_ATIVA = "true"` (ausente = só a prévia). Por sessão:
+1. Reserva atômica `updateMany where confirmacaoDiaEnviadaEm null, confirmada false, status AGENDADA, arquivada false`.
+2. `enviarTemplateCorpo` (pt_BR), corpo `{{1}}` primeiro nome, `{{2}}` `"28/11 (sexta-feira)"` (sem asteriscos, o modelo já tem), `{{3}}` `"14h30"`/`"15h"`, `{{4}}` horário limite (`"17:00"` → `"17h"`). Os botões quick-reply levam payload próprio: `CONFDIA:SIM:<agendamentoId>` (índice 0) e `CONFDIA:NAO:<agendamentoId>` (índice 1).
+3. Erro da Meta → falha no resumo e reserva desfeita.
+4. Sucesso → `MensagemWhatsapp` `tipo "confirmacao_sessao_dia"`, `respondidaPorIa false`, texto real do modelo preenchido, `agendamentoId` = a sessão, na conversa **LEAD** do canal com `telefone = wa_id` devolvido pela Meta (mesma chave em que o webhook grava a resposta).
+
+**Casamento da resposta** (`planejarRespostaConfirmacaoDia`, chamado em `processarMensagensLead` para canal LEAD, **antes** da IA do lead e independente de `WHATSAPP_IA_LEAD_ATIVA`; se for deste fluxo, roda em `after()` e a IA do lead não roda):
+1. Botão com payload `CONFDIA:*` → agendamento e resposta do payload.
+2. Botão sem payload nosso → `context.id` (wamid respondido) → `MensagemWhatsapp` do modelo → `agendamentoId`; resposta pelo texto do botão.
+3. Conversa em `estado "reagendamento"` → a mensagem é a preferência (abaixo).
+4. Texto digitado: vale a confirmação mais recente da conversa ainda sem resposta e com sessão futura. Lista fechada, frase inteira, sem acento/pontuação: SIM = "sim", "confirmo", "confirmado(a)", "pode ser", "pode confirmar", "👍"; NÃO = "não", "não posso", "remarcar", "quero/preciso remarcar". Outra coisa → aviso à equipe, sem resposta ao paciente. Se o horário mudou depois do envio, só SIM/NÃO digitado vira aviso; o resto segue o fluxo normal da conversa.
+5. Segurança: o agendamento precisa ser da clínica do canal; resposta a um modelo que não é o último enviado para a sessão (`ehModeloAtual`) é tratada como "horário mudou".
+
+**Decisão** (`decidirRespostaConfirmacao`): `confirmacaoDiaEnviadaEm` nulo (início mudou depois do envio, §3) ou modelo antigo → avisa a equipe e **não responde**; mesma resposta de novo → nada; resposta diferente da gravada, sessão não mais AGENDADA/arquivada ou já começada → avisa a equipe. A resposta é gravada uma vez só: `updateMany where confirmacaoDiaRespostaEm null, confirmacaoDiaEnviadaEm not null, status AGENDADA, inicio = o lido`.
+
+**SIM**: `confirmada = true`, `confirmacaoDiaResposta "SIM"`. Se a sessão tem evento no Google e a clínica está conectada, `CALENDAR_ATUALIZAR` (o título ganha o ✅, mesmo caminho do botão de confirmar). Depois, em texto livre (a janela abre com o clique), sem IA, nesta ordem: (a) "Sessão confirmada! 💜 Te esperamos no dia {data}, às {hora}.", (b) `TEXTO_POLITICA_ATENDIMENTO`, (c) `TEXTO_VALIDADE_PACOTE`. Gravadas como `tipo "confirmacao_dia_sim"`. Para no primeiro erro. SIM repetido não reenvia nada.
+
+**NÃO → modo REAGENDAMENTO** (falas fixas, o prompt só resume a preferência):
+- Grava `confirmacaoDiaResposta "NAO"` (não confirma). Travas: `WHATSAPP_IA_ATIVA = "false"` ou `motivoBloqueioCanalLead({ modoReagendamento: true })` — neste modo só `humano_recente` vale (paciente cadastrado, aviso de 30 min e somente teste não travam). Travado → aviso à equipe, sem fala automática.
+- Livre: envia "Sem problemas, {nome}! 😊 Quais dias e períodos (manhã ou tarde) ficam melhores para você? Lembrando que atendemos de segunda a quinta-feira, das 8h às 18h." (`tipo "reagendamento_pergunta"`, com `agendamentoId`) e põe a conversa em `estado "reagendamento"`.
+- Próxima mensagem da pessoa (`tratarPreferenciaReagendamento`): espera a rajada (`ESPERA_RAJADA_MS`), confere estado e travas, junta as entradas depois da pergunta e chama `resumirPreferenciaReagendamento` (Haiku, json `{ preferencia: string | null }`, nunca lança). Transição atômica `reagendamento → aguardando_humano`. Com preferência: envia "Perfeito! Vamos analisar a agenda da Dra. Pâmela e já te passamos um novo horário 😊" (`tipo "reagendamento_final"`). Sem preferência: não responde. Nos dois casos avisa `WHATSAPP_TELEFONE_NOTIFICACAO_HUMANO` (`enviarNotificacaoHumano`, número da agenda, mesma limitação de janela de §10.8) com nome, telefone, sessão original (data/hora), preferência e a mensagem.
+- Envio humano pelo inbox tira a conversa de `reagendamento` para `aberta`; eco do app (Coexistência) leva a `aguardando_humano`. O inbox mostra o selo "Reagendamento".
+
+**Travas do canal LEAD**: os 4 tipos (`confirmacao_sessao_dia`, `confirmacao_dia_sim`, `reagendamento_pergunta`, `reagendamento_final`) estão em `TIPOS_SAIDA_AUTOMATICA` (`leadRegras.ts`) e não contam como "humano recente" — nem em `houveMensagemHumanaRecente` nem em `consultarHumanoRecente`.
+
+**Migration** `20261127120000_confirmacao_dia`: `Agendamento` + `confirmacaoDiaEnviadaEm TIMESTAMP(3)`, `confirmacaoDiaRespostaEm TIMESTAMP(3)`, `confirmacaoDiaResposta TEXT`; `MensagemWhatsapp` + `agendamentoId TEXT` (índice, FK `ON DELETE SET NULL`). Tudo nullable.
+
+**Fora do escopo**: o modelo diz que o horário "será automaticamente cancelado" sem confirmação até {{4}}, mas nada cancela sozinho — quem não responde, a equipe cancela na mão.
+
+**Testes**: `confirmacaoDia.test.ts` (formatos de data/hora/limite, textos exatos, critério, payload, classificação digitada, decisão incl. SIM duplicado e horário mudado), `confirmacaoDiaEnvio.test.ts` (prévia, envio/reserva/falha, botão por payload e por `context.id`, SIM duplicado, NÃO, travas, digitado, modo REAGENDAMENTO), `leadRegras.test.ts` (modo REAGENDAMENTO, tipos automáticos, eco), `agendamentoInicio.test.ts`.
 
 ## 11. Módulo Mentoria
 

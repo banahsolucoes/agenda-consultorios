@@ -41,6 +41,13 @@ const CLINICA_TEM_WHATSAPP_CONFIGURADO = { conversasWhatsapp: { some: {} } } as 
 
 type Falha = { agendamentoId: string; pacienteId: string | null; erro: string };
 
+// Trava do lembrete de 48h (template confirmacao_agenda, número da agenda):
+// só "true" liga; ausente = desligado (2026-11-27, substituído pela
+// confirmação do dia, §10.18). Não afeta o link do Meet do dia.
+function lembrete48hAtivo(env: Record<string, string | undefined>): boolean {
+  return env.WHATSAPP_LEMBRETE_48H_ATIVO === "true";
+}
+
 async function enviarLembretes48h(agora: Date) {
   const inicioJanela = new Date(agora.getTime() + JANELA_INICIO_H * HORA_MS);
   const fimJanela = new Date(agora.getTime() + JANELA_FIM_H * HORA_MS);
@@ -250,7 +257,7 @@ export async function GET(req: NextRequest) {
 
   const agora = new Date();
   const [lembretes48h, mensagensDoDia] = await Promise.all([
-    enviarLembretes48h(agora),
+    lembrete48hAtivo(process.env) ? enviarLembretes48h(agora) : Promise.resolve({ ativo: false as const }),
     enviarMensagensDoDia(agora),
   ]);
 
