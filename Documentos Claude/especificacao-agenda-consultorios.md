@@ -497,6 +497,30 @@ Na agenda, o botão **"Confirmação do dia"** abre uma janela em que a equipe e
 
 Detalhe técnico em `ARCHITECTURE.md` §10.18 e §3 (regra do início).
 
+### 11.12 Funil — kanban de leads e pacientes (2026-11-29)
+
+Aba **Funil** no painel, ao lado de Agenda e WhatsApp: duas faixas de 4 colunas, com contador por coluna e busca por nome. As colunas são calculadas a partir dos dados a cada abertura (e quando a janela volta a ficar visível); a equipe pode arrastar um cartão para outra coluna da mesma faixa.
+
+**Leads**: quem falou com o número do consultório e ainda não virou paciente (paciente = tem pacote de tratamento; a avaliação não conta), mais quem tem avaliação marcada direto na agenda sem conversa ("Cadastrado na agenda").
+- **1º contato**: ainda não passou para a equipe.
+- **Aguardando equipe**: a Daiane passou para a equipe ou alguém da equipe respondeu.
+- **Avaliação agendada**: o telefone é de um paciente com avaliação futura marcada.
+- **Perdido**: arrastado à mão, conversa encerrada pela IA (inclui AGORA NÃO) ou sem nenhuma mensagem há mais de 30 dias ("sem resposta há 30 dias").
+
+Cartão: nome, origem (Planilha · CTA / Escreveu no WhatsApp / Cadastrado na agenda), data da última mensagem. Clique abre a conversa na inbox (ou a ficha, no "Cadastrado na agenda").
+
+**Pacientes**: quem tem pacote de tratamento (mentoria fica de fora).
+- **Pacote ativo**: tem sessões a realizar dentro da validade.
+- **Renovação**: 2 ou menos sessões restantes ou validade terminando em até 7 dias.
+- **Em espera**: só à mão.
+- **Encerrado**: pacote finalizado/cancelado ou validade vencida, sem pacote ativo novo.
+
+Validade contada da data da primeira sessão do pacote: mensal 30 dias, bimestral 60, trimestral 90; avulsa e personalizado só pelo número de sessões. Cartão: nome, "Trimestral · 5/12", próxima sessão (ou a última). Clique abre a ficha.
+
+**Arrastar**: grava uma etapa manual, que vale mais que o cálculo até acontecer algo novo: no lead, uma mensagem nova da pessoa ou um agendamento novo; no paciente, um pacote novo ou um agendamento novo. Aí o cálculo volta a valer. Mover sessão de horário, mudar status ou mandar mensagem não conta. Em Perdido e Em espera aparece um campo de motivo (pode ficar vazio). Soltar na coluna que o cálculo já daria desfaz a etapa manual. O cartão movido à mão mostra o selo "manual".
+
+Permissão: leads com a mesma da inbox do WhatsApp; pacientes para quem opera a agenda. Detalhe técnico em `ARCHITECTURE.md` §16.
+
 ---
 
 ## 12. Módulo Mentoria

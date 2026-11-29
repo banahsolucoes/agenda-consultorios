@@ -22,6 +22,7 @@ import { estiloFundoTela } from "@/lib/fundo";
 import { dataEhFutura } from "@/lib/validacaoSessao";
 import AgendaCalendario from "./AgendaCalendario";
 import DatePickerSP from "./DatePickerSP";
+import FunilKanban from "./FunilKanban";
 import AnexosPaciente from "./AnexosPaciente";
 import AnamneseEditor from "./AnamneseEditor";
 import TarefaForm, { type TarefaFormValores } from "@/components/TarefaForm";
@@ -447,7 +448,7 @@ function MenuStatus({
 export default function PainelPage() {
   const router = useRouter();
 
-  const [abaAtiva, setAbaAtiva] = useState<"pacientes" | "agenda">("agenda");
+  const [abaAtiva, setAbaAtiva] = useState<"pacientes" | "agenda" | "funil">("agenda");
 
   const [pacientes, setPacientes] = useState<PacienteResumo[]>([]);
   const [carregandoLista, setCarregandoLista] = useState(true);
@@ -1696,6 +1697,7 @@ export default function PainelPage() {
               <div className="h-9 w-24 animate-pulse rounded-lg border border-border bg-bg" />
               <div className="h-9 w-20 animate-pulse rounded-lg border border-border bg-bg" />
               <div className="h-9 w-24 animate-pulse rounded-lg border border-border bg-bg" />
+              <div className="h-9 w-16 animate-pulse rounded-lg border border-border bg-bg" />
             </>
           ) : acessoResolvido ? (
             <>
@@ -1726,6 +1728,14 @@ export default function PainelPage() {
                 className="rounded-lg border border-border px-4 py-2 text-sm font-medium text-fg hover:bg-bg"
               >
                 WhatsApp
+              </button>
+              <button
+                onClick={() => setAbaAtiva("funil")}
+                className={`rounded-lg border px-4 py-2 text-sm font-medium ${
+                  abaAtiva === "funil" ? "border-gold bg-gold/10 text-gold" : "border-border text-fg hover:bg-bg"
+                }`}
+              >
+                Funil
               </button>
               <button
                 onClick={() => router.push("/painel/anamneses")}
@@ -1770,6 +1780,14 @@ export default function PainelPage() {
                 WhatsApp
               </button>
               <button
+                onClick={() => setAbaAtiva("funil")}
+                className={`rounded-lg border px-4 py-2 text-sm font-medium ${
+                  abaAtiva === "funil" ? "border-gold bg-gold/10 text-gold" : "border-border text-fg hover:bg-bg"
+                }`}
+              >
+                Funil
+              </button>
+              <button
                 onClick={() => router.push("/painel/anamneses")}
                 className="relative rounded-lg border border-border px-4 py-2 text-sm font-medium text-fg hover:bg-bg"
               >
@@ -1784,7 +1802,9 @@ export default function PainelPage() {
           )}
         </div>
 
-        {abaAtiva === "agenda" ? (
+        {abaAtiva === "funil" ? (
+          <FunilKanban onAbrirPaciente={(pacienteId) => abrirModalEdicao(pacienteId)} />
+        ) : abaAtiva === "agenda" ? (
           <AgendaCalendario
             onEditarPaciente={(pacienteId) => {
               abrirModalEdicao(pacienteId);

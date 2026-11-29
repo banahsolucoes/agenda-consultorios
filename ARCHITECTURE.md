@@ -31,7 +31,7 @@ Confirmadas no código (não são preferência — quebrar isso é bug):
 | `Clinica` | Tenant raiz — tudo é escopado por `clinicaId` | `slug`, branding (`logo`, `fundoUrl`, cores), dados fiscais, tokens Google (`googleRefreshToken`/`googleAccessToken`/`googleEscopos`), `googleUltimoErro`/`googleUltimoErroEm` (2026-08-14 — último erro do outbox, qualquer tipo, ver §9), `updatedAt` (2026-08-14, `@updatedAt`), templates de mensagem/e-mail (`templateConfirmacao`, `templateMeet`, `templateLembrete2h` — este último desde 2026-11-09, ver §10.7), `sheetsPlanilhaId`/`sheetsAba` (import) |
 | `Usuario` | Conta de acesso, id = id do usuário Supabase Auth | `clinicaId`, `email` (único), `papel` (`Papel` enum) |
 | `ConviteClinica` | Convite de uso único para `POST /api/auth/signup` criar clínica nova (2026-09-17, ver §9) | `token` (único, aleatório via `crypto`), `email` (o cadastro só é aceito com esse e-mail, case-insensitive), `nomeClinicaSugerido?`, `expiraEm`, `usadoEm?`/`clinicaCriadaId?` (gravados juntos, na mesma transação que cria a `Clinica`) |
-| `Paciente` | Cliente da clínica | `clinicaId`, `cpf` (único por clínica), `statusGeral` (`ATIVO/CANCELADO/FINALIZADO`), `tipoSessaoId`, `pastaDriveUrl`, `anamnese` |
+| `Paciente` | Cliente da clínica | `clinicaId`, `cpf` (único por clínica), `statusGeral` (`ATIVO/CANCELADO/FINALIZADO`), `tipoSessaoId`, `pastaDriveUrl`, `anamnese`, `funilEtapaManual?`/`funilMotivo?`/`funilEtapaManualEm?` (etapa manual do Funil, 2026-11-29, §16) |
 | `TipoSessao` | Tipo de atendimento configurável por clínica (substitui enum legado) | `nome`, `cor`, `duracaoPadraoMin`, `ehOnline`, `ehAtendimentoUnico`, `googleCalendarId` (2026-07-23 — fonte de verdade de qual calendário do Google esse tipo usa) |
 | `HorarioTrabalho` | Expediente da clínica por dia da semana | `diaSemana`, `horaInicio`/`horaFim` |
 | `Pacote` | "Atendimento" — um lote de sessões geradas juntas | `pacienteId`, `tipo` (`TipoPacote`), `totalSessoes`, `status` (`StatusPacote`), `frequenciaSemanal` (`Int`, default 1, `CHECK IN (1,2)` só na migration `20261116165158_pacote_frequencia_semanal` — 2026-11-16), `diaSemana2` (`DiaSemana?`) e `horario2` (`String?` HH:MM) — 2º slot semanal, só preenchidos com frequência 2 (slot 1 = dia/hora de `dataInicial`). Ver §9 "Frequência semanal" |
@@ -106,6 +106,8 @@ Toda rota exige `getUsuarioLogado()` (401 se ausente) exceto onde marcado "públ
 | GET | `/api/whatsapp/conversas/[id]/mensagens` | `whatsapp/conversas/[id]/mensagens/route.ts` | Histórico completo de uma conversa | `atenderWhatsapp` |
 | POST | `/api/whatsapp/conversas/[id]/enviar` | `whatsapp/conversas/[id]/enviar/route.ts` | Envio manual de mensagem livre pelo inbox | `atenderWhatsapp` |
 | POST | `/api/whatsapp/conversas/[id]/template` | `whatsapp/conversas/[id]/template/route.ts` | Envia o template `confirmacao_agenda` pra iniciar contato quando a janela de 24h está fechada | `atenderWhatsapp` |
+| GET | `/api/funil` | `funil/route.ts` | As duas faixas do Funil (§16), calculadas na hora; a faixa sem permissão volta `null` com `erroLeads`/`erroPacientes` | Leads: `atenderWhatsapp`; Pacientes: `operarAgenda` |
+| PATCH | `/api/funil/etapa` | `funil/etapa/route.ts` | `{alvo, id, faixa, etapa, motivo?}` grava a etapa manual do cartão (§16); soltar na coluna automática limpa; log `FUNIL_ETAPA` | a da faixa |
 | GET/POST | `/api/whatsapp/confirmacao-dia` | `whatsapp/confirmacao-dia/route.ts` | Confirmação do dia (§10.18): prévia do dia (GET `?data=`) e envio do modelo `confirmacao_sessao_dia` pelo canal do consultório (POST `{data}`, só com `WHATSAPP_CONFIRMACAO_DIA_ATIVA=true`) | `atenderWhatsapp` |
 | POST | `/api/whatsapp/conectar` | `whatsapp/conectar/route.ts` | Fim do Embedded Signup da Meta (Coexistência, 2026-11-06): troca o `code` por access token e cria um `CanalWhatsApp` novo **inativo e sem webhook** para a clínica logada — ver §10.12 | `conectarWhatsapp` (só ADMIN) |
 | GET | `/api/cron/whatsapp-lembretes` | `cron/whatsapp-lembretes/route.ts` | Uma execução diária cobrindo 2 critérios: template `confirmacao_agenda` (~48h antes, Meta) + link do Meet pra sessão de hoje (texto livre, dentro da janela de 24h) — fundidos numa rota só por limite de cron do plano Vercel (2026-07-24) — ver seção 10; ambos os critérios filtram por clínica ter WhatsApp configurado (`CLINICA_TEM_WHATSAPP_CONFIGURADO`, 2026-09-17, ver §9) | `CRON_SECRET` |
@@ -116,7 +118,7 @@ Toda rota exige `getUsuarioLogado()` (401 se ausente) exceto onde marcado "públ
 
 ### `src/app/painel/page.tsx` (client component, ~3200 linhas — tela principal)
 - Lista de pacientes: busca/filtro por aba (Ativos/Finalizados/Cancelados/Todos), import de planilha (preview + seleção de CPFs).
-- Abas de navegação: **Pacientes / Agenda / Tarefas** (a última navega para `/tarefas`).
+- Abas de navegação: **Agenda / Pacientes / Tarefas / WhatsApp / Funil / Anamneses** (Tarefas, WhatsApp e Anamneses navegam para outra página; **Funil**, 2026-11-29, é aba interna e renderiza `FunilKanban.tsx`, §16).
 - Painel lateral do paciente selecionado: dados, `MenuStatus` de status geral, sessões do pacote, seleção múltipla + ações em lote.
 - Modais: criar atendimento/pacote (`abrirModalPacote`), editar sessão (`abrirModalEditar`), empurrar (`abrirModalEmpurrar`), trazer/adiar (`abrirModalTrazer`), cancelar sessão/lote (`abrirModalCancelar(Lote)`), reverter sessões futuras (`modalReverterFuturas`), tarefa manual (`abrirModalTarefa`), excluir paciente (`abrirModalExcluir`), compartilhar pasta (`abrirCompartilharPasta`).
 - Sino de notificações (`sinoAberto`, ~linha 1487) — busca `/api/notificacoes`, link "Ver todas" → `/tarefas`.
@@ -306,7 +308,7 @@ Recepção e persistência de mensagens via WhatsApp Cloud API (Meta), app "aten
 
 | Model | Papel | Campos-chave |
 |---|---|---|
-| `ConversaWhatsapp` | Uma conversa por (clínica, telefone, modo, canal) — antes de 2026-11-06 era por (clínica, telefone), ver §10.13 | `modo` (`AGENDA`/`LEAD`, default `AGENDA`), `canalWhatsAppId?` (FK `CanalWhatsApp`, `null` = número da agenda, `ON DELETE SET NULL`), `clinicaId`, `pacienteId?` (match por telefone, best-effort), `telefone`, `janelaAbertaAte` (24h desde a última mensagem do paciente — janela de mensagem livre da Meta), `estado` (`aberta`/`aguardando_humano`/`fechada`) |
+| `ConversaWhatsapp` | Uma conversa por (clínica, telefone, modo, canal) — antes de 2026-11-06 era por (clínica, telefone), ver §10.13 | `modo` (`AGENDA`/`LEAD`, default `AGENDA`), `canalWhatsAppId?` (FK `CanalWhatsApp`, `null` = número da agenda, `ON DELETE SET NULL`), `clinicaId`, `pacienteId?` (match por telefone, best-effort), `telefone`, `janelaAbertaAte` (24h desde a última mensagem do paciente — janela de mensagem livre da Meta), `estado` (`aberta`/`aguardando_humano`/`fechada`), `contatoNome?` (nome do perfil do WhatsApp, gravado pelo webhook do modo LEAD desde 2026-11-29), `funilEtapaManual?`/`funilMotivo?`/`funilEtapaManualEm?` (etapa manual do Funil, §16) |
 | `MensagemWhatsapp` | Uma mensagem dentro de uma conversa | `conversaId`, `direcao` (`entrada`/`saida`), `texto`, `tipo` (tipo bruto da Meta: `text`/`button`/`interactive`/...), `wamid` (único — idempotência de retry do webhook), `respondidaPorIa` |
 | `CanalWhatsApp` | Número conectado pela própria clínica via Embedded Signup (2026-11-06, §10.12) | `clinicaId`, `wabaId`, `phoneNumberId` (único), `accessToken` (texto puro, como os tokens Google em `Clinica`), `ativo` (nasce `false`). Lido pelo webhook desde 2026-11-06 (§10.13): só canal `ativo = true` é processado |
 
@@ -1252,3 +1254,50 @@ intacto), mas a tela deve avisar visivelmente quando a pergunta já tiver respos
 para a clínica entender que editar não reabre o passado.
 
 **Bloqueio**: nenhum técnico — não depende do upgrade de plano da Vercel (fica atrás de login).
+
+## 16. Funil — kanban de leads e pacientes (2026-11-29)
+
+Aba **Funil** do painel (`src/app/painel/page.tsx`, `abaAtiva = "funil"`), componente `src/app/painel/FunilKanban.tsx`. Duas faixas, cada uma com 4 colunas e contador. **Nenhuma coluna automática é gravada**: tudo é recalculado a cada `GET /api/funil` a partir de conversas, pacientes, pacotes e sessões. Só a etapa manual (arrastar) fica no banco.
+
+**Arquivos**
+
+| Arquivo | Papel |
+|---|---|
+| `src/lib/funilEtapas.ts` | Etapas, rótulos, tipo `CartaoFunil`, `etapaDaFaixa`. Sem dependência de servidor (a tela importa) |
+| `src/lib/funil.ts` | Regras puras (testadas em `funil.test.ts`): casamento lead → paciente, coluna de cada faixa, validade, prioridade da etapa manual, `montarFunil`, `etapaAutomaticaDoCartao` |
+| `src/lib/funilDados.ts` | `carregarDadosFunil(clinicaId)`: as consultas Prisma (conversas LEAD do canal, pacientes com pacotes e sessões, última entrada/saída por conversa via `groupBy`, conversas com resposta humana) |
+| `src/app/api/funil/route.ts` / `src/app/api/funil/etapa/route.ts` | `GET` das faixas / `PATCH` da etapa manual (§4) |
+| `src/app/painel/FunilKanban.tsx` | Tela: busca por nome, um `DndContext` (`@dnd-kit/core`, o mesmo da Agenda) por faixa, `DragOverlay` (as colunas rolam por dentro e cortariam o cartão), modal do motivo. Recarrega ao abrir a aba e em `visibilitychange` |
+
+**Casamento lead → paciente** (`casarPacienteDoLead`): `ConversaWhatsapp.pacienteId` só é preenchido quando a conversa nasce, então o casamento é refeito na consulta. Ordem: `pacienteId` da conversa; senão telefone, com a chave `chaveTelefone(normalizarTelefoneE164(...))` dos dois lados (casa celular BR com e sem o nono dígito). Vários pacientes com o mesmo telefone: o que tem avaliação futura, depois o cadastrado mais recentemente.
+
+**Avaliação × tratamento.** Avaliação = pacote cujas sessões são todas de `TipoSessao.ehAtendimentoUnico` (na prática AVULSA de 1 sessão, ver `POST /api/pacotes`). Qualquer outro pacote, inclusive finalizado ou cancelado, é **pacote de tratamento**. "Avaliação futura" = sessão de atendimento único, `AGENDADA`, não arquivada, com início no futuro.
+
+**Faixa Leads.** Entram: (a) conversas `modo = "LEAD"` de um `CanalWhatsApp` da clínica (as conversas LEAD de teste do número da agenda ficam fora) cujo paciente casado não tem pacote de tratamento; (b) pacientes sem conversa LEAD, sem pacote de tratamento e com avaliação futura (origem "Cadastrado na agenda", clique abre a ficha), sem duplicar quem já entrou por (a). Coluna automática, primeira regra que vale (`etapaLeadAutomatica`):
+1. **Avaliação agendada** — o paciente casado tem avaliação futura.
+2. **Perdido** — `estado = "fechada"` (ação ENCERRAR da IA; AGORA NÃO termina em ENCERRAR), motivo "conversa encerrada"; ou nenhuma mensagem (entrada nem saída) há mais de 30 dias, motivo **"sem resposta há 30 dias"** (`DIAS_LEAD_PARADO`; exatamente 30 dias ainda não conta). Última atividade = maior `criadoEm` de entrada/saída, senão `ultimaMensagemEm`.
+3. **Aguardando equipe** — `estado = "aguardando_humano"`, ou existe saída `respondidaPorIa = false` cujo `tipo` não é automático (`TIPOS_SAIDA_AUTOMATICA` + `lembrete_30min`).
+4. **1º contato** — o resto.
+
+Cartão: nome = `leadNome` → `contatoNome` → nome do paciente casado → `+telefone`; origem = "Planilha · {CTA}" (`leadOrigem = "planilha"`), "Cadastrado na agenda" (sem nenhuma entrada e com paciente casado: conversa aberta por nós, ex. confirmação do dia) ou "Escreveu no WhatsApp"; data da última mensagem; selo "mensagem nova" num Perdido cuja última entrada é posterior à última saída (o estado "fechada" não reabre sozinho). Clique → `/whatsapp?conversa=<id>` (a inbox seleciona a conversa depois da primeira carga da lista).
+
+**Faixa Pacientes.** Pacientes com pelo menos um pacote de tratamento (mentoria nunca entra: mentorado é `MentoriaAluno`). A conta soma os pacotes de tratamento `ATIVO` **vigentes** (com sessão `AGENDADA`/`REAGENDADA` e dentro da validade), para que quem já renovou não caia em Renovação pelo pacote antigo (`etapaPacienteAutomatica`):
+- **Validade** = `Pacote.dataInicial` + 30 (MENSAL) / 60 (BIMESTRAL) / 90 (TRIMESTRAL) dias. AVULSA e PERSONALIZADO não vencem pela data. Não existe data de pagamento no schema (o texto enviado ao paciente fala em "data do pagamento"; decisão de 2026-11-29: contar de `dataInicial`).
+- **Encerrado** — sem pacote de tratamento ativo ("sem pacote ativo"), ou nenhum vigente ("validade vencida em dd/mm" / "sem sessões a realizar").
+- **Renovação** — soma das sessões a realizar ≤ 2, ou (quando todos os vigentes têm validade) a maior validade termina em até 7 dias.
+- **Pacote ativo** — o resto. **Em espera** — só manual.
+
+Cartão: "Plano · consumidas/total" do pacote de referência (vigente mais recente → ativo mais recente → mais recente; consumidas = `REALIZADA` + `NAO_REALIZADA`, como `finalizacao.ts`; total = não canceladas), próxima sessão a realizar ou, sem ela, a última não cancelada. Clique → `abrirModalEdicao` (a mesma ficha que a Agenda abre).
+
+**Etapa manual.** Arrastar grava `funilEtapaManual`, `funilMotivo` (só em Perdido e Em espera, opcional, até 300 caracteres) e `funilEtapaManualEm` na `ConversaWhatsapp` (cartão de conversa) ou no `Paciente` (cartão de paciente, nas duas faixas). Soltar na coluna que o cálculo daria limpa os três campos. A etapa manual só vale na faixa em que foi gravada e **enquanto nenhum evento novo aconteceu depois de `funilEtapaManualEm`** (`etapaManualValida`). Os eventos são lidos dos dados, então nenhuma rota precisa limpar nada:
+- **Lead (conversa)**: mensagem de entrada nova na conversa; agendamento novo (`Agendamento.criadoEm`) do paciente casado.
+- **Paciente** (inclusive o cartão "Cadastrado na agenda"): pacote novo (`Pacote.criadoEm`); agendamento novo do paciente.
+- **Não são eventos**: mover sessão de horário, mudar status de sessão, qualquer mensagem de saída (equipe, IA ou automática).
+
+A etapa manual vencida fica no banco, ignorada, até o próximo arrasto. Cartão não troca de faixa (um `DndContext` por faixa, e o `PATCH` exige etapa da faixa em que o cartão está). O `PATCH` recalcula o funil, então só aceita um cartão que existe naquela faixa. Log `FUNIL_ETAPA` com nome, coluna e motivo.
+
+**Permissões**: Leads = `atenderWhatsapp`; Pacientes = `operarAgenda`. Hoje os três papéis têm as duas, então ninguém vê a mensagem de "sem acesso"; ela existe para quando o mapeamento mudar.
+
+**Migration** `20261129120000_funil_etapa_manual`: `ConversaWhatsapp` + `contatoNome`, `funilEtapaManual`, `funilMotivo`, `funilEtapaManualEm`; `Paciente` + `funilEtapaManual`, `funilMotivo`, `funilEtapaManualEm` (todas nullable). `contatoNome` é gravado por `processarMensagensLead` (webhook) a partir de `contacts[0].profile.name`, melhor esforço; conversas antigas mostram o telefone até a pessoa escrever de novo.
+
+**Limitações**: (1) Muitos tratamentos ativos aparecem como Encerrado por "validade vencida": a validade conta de `dataInicial` e sessões remarcadas costumam passar dos 90 dias. (2) Pacote ATIVO sem nenhuma sessão a realizar (todas canceladas, ou consumidas sem a finalização automática ter rodado) cai em Encerrado. (3) Depois de salvar a ficha aberta pelo Funil, o quadro só atualiza ao reabrir a aba ou voltar à janela.

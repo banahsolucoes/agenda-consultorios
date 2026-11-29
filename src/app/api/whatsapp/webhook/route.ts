@@ -277,6 +277,14 @@ async function processarMensagensLead(
   if (!ultima) return;
   console.log("[lead] mensagem recebida", { conversaId: conversa.id, novas: novas.length });
 
+  // Nome do perfil do WhatsApp para o cartão do Funil (§16). Melhor esforço:
+  // falhar aqui não pode barrar a resposta.
+  if (nomeContato && nomeContato !== conversa.contatoNome) {
+    await prisma.conversaWhatsapp
+      .update({ where: { id: conversa.id }, data: { contatoNome: nomeContato } })
+      .catch((e) => console.error("[lead] falha ao gravar contatoNome", { conversaId: conversa.id, erro: String(e?.message ?? e) }));
+  }
+
   // Confirmação do dia (§10.18): clique SIM/NÃO, resposta digitada a uma
   // confirmação pendente ou conversa em modo REAGENDAMENTO. Tratada fora da
   // IA do modo LEAD (não depende de WHATSAPP_IA_LEAD_ATIVA nem das travas

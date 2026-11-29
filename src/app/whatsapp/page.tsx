@@ -119,7 +119,12 @@ export default function WhatsappInboxPage() {
   }
 
   useEffect(() => {
-    carregarConversas();
+    // ?conversa=<id> (cartão do Funil, ARCHITECTURE.md §16): seleciona a
+    // conversa depois da primeira carga da lista.
+    carregarConversas().then(() => {
+      const inicial = new URLSearchParams(window.location.search).get("conversa");
+      if (inicial) selecionarConversa(inicial);
+    });
     const intervalo = setInterval(carregarConversas, POLL_MS);
     return () => clearInterval(intervalo);
   }, []);

@@ -240,6 +240,11 @@ model Paciente {
   // (schema estava sem ela, banco tinha); não passou a ser gravada/lida por
   // nada novo.
   dataCadastroForms DateTime?
+  // Etapa manual do Funil (§16): vale só enquanto não houver pacote novo nem
+  // agendamento novo depois de funilEtapaManualEm. null = coluna calculada.
+  funilEtapaManual   String?
+  funilMotivo        String?
+  funilEtapaManualEm DateTime?
 
   clinica           Clinica            @relation(fields: [clinicaId], references: [id])
   tipoSessao        TipoSessao?        @relation(fields: [tipoSessaoId], references: [id], onDelete: Restrict)
@@ -403,6 +408,15 @@ model ConversaWhatsapp {
   leadNome          String?
   leadCta           String?
   leadLinhaPlanilha Int?
+  // Nome do perfil do WhatsApp (contacts[].profile.name), gravado pelo webhook
+  // do modo LEAD — cartão do Funil (§16) quando não há leadNome.
+  contatoNome       String?
+  // Etapa manual do Funil (§16): vale só enquanto não houver evento novo depois
+  // de funilEtapaManualEm (mensagem de entrada nova ou agendamento novo do
+  // paciente casado). null = coluna calculada.
+  funilEtapaManual   String?
+  funilMotivo        String?
+  funilEtapaManualEm DateTime?
 
   clinica       Clinica            @relation(fields: [clinicaId], references: [id])
   paciente      Paciente?          @relation(fields: [pacienteId], references: [id])
