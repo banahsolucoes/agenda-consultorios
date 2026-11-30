@@ -42,12 +42,13 @@ Confirmadas no código (não são preferência — quebrar isso é bug):
 | `LogAuditoria` | Trilha de auditoria | `clinicaId`, `usuarioId?`, `acao` (string livre), `detalhe` |
 | `SincronizacaoPendente` | Outbox de sincronização Google (2026-08-14 — ver §9) | `clinicaId`, `tipo` (`SincronizacaoTipo`: `CALENDAR_CRIAR/CALENDAR_ATUALIZAR/CALENDAR_REMOVER/DRIVE_CRIAR_PASTA/GMAIL_ENVIAR` — último sem handler, ver §9), `payload` (`Json`, só IDs de referência), `status` (`SincronizacaoStatus`: `PENDENTE/PROCESSANDO/CONCLUIDO/FALHA`), `tentativas`, `proximaTentativaEm`, `ultimoErro` |
 
-Relações principais: `Clinica 1—N {Usuario, Paciente, TipoSessao, HorarioTrabalho, Anexo, Tarefa, LogAuditoria, Agendamento, SincronizacaoPendente}`; `Paciente 1—N {Pacote, Agendamento, Consentimento, Anexo, Tarefa}`; `Pacote 1—N Agendamento`; `MentoriaAluno 1—N Agendamento` (reunião avulsa de mentorado, 2026-08-05).
+Relações principais: `Clinica 1—N {Usuario, Paciente, TipoSessao, HorarioTrabalho, Anexo, Tarefa, LogAuditoria, Agendamento, SincronizacaoPendente, FeriasColetivas}`; `FeriasColetivas 1—N {FeriasColetivasSessao, FeriasColetivasPacote}` (lote de férias coletivas, §17, 2026-11-30); `Pacote.validadeExtraDias` (dias somados à validade do Funil, §16/§17); `Paciente 1—N {Pacote, Agendamento, Consentimento, Anexo, Tarefa}`; `Pacote 1—N Agendamento`; `MentoriaAluno 1—N Agendamento` (reunião avulsa de mentorado, 2026-08-05).
 
 **Regra: sessão que muda de data/horário perde a confirmação (2026-11-27).** Sempre que `Agendamento.inicio` muda, o mesmo update zera `confirmada`, `confirmacaoDiaEnviadaEm`, `confirmacaoDiaRespostaEm`, `confirmacaoDiaResposta`, `lembrete30EnviadoEm`, `linkMeetEnvioPrevistoEm` e `linkMeetEnviadoEm` (a sessão pode receber de novo a confirmação do dia, §10.18, o aviso de 30 min, §10.16, e o link do Meet automático, §10.18, no horário novo; os dois campos do link entraram em 2026-11-30). Só quando o início realmente muda (`inicioAntigo.getTime() !== inicioNovo.getTime()`): mudar duração, tipo, status ou outro campo não mexe na confirmação. Função única `camposAoMudarInicio(inicioAntigo, inicioNovo)` (`src/lib/agendamentoInicio.ts`, teste em `agendamentoInicio.test.ts`), espalhada no `data` de:
 - `PATCH /api/sessoes/[id]` — mover "esta" (arrastar na agenda, popup e painel do paciente usam esta rota) e "esta e as futuras" (âncora e cada irmã, com o início antigo de cada uma);
 - `POST /api/pacientes/[id]/empurrar`;
-- `POST /api/pacientes/[id]/adiar` ("Trazer").
+- `POST /api/pacientes/[id]/adiar` ("Trazer");
+- férias coletivas (§17): aplicar (`POST /api/agenda/ferias-coletivas`) e desfazer (`POST /api/agenda/ferias-coletivas/[id]/desfazer`), em `src/lib/feriasColetivasServidor.ts`.
 
 `sessoes/lote` só muda status (não toca no início) e não entra. Criação (`pacotes`, `agendamentos/mentoria`) não é mudança. Não há sincronização Google → banco do início (o cron noturno só loga divergência). O ✅ some do título do evento porque esses três pontos já enfileiram `CALENDAR_ATUALIZAR` para as sessões movidas e o worker relê `confirmada` (`construirTitulo`).
 
@@ -89,6 +90,9 @@ Toda rota exige `getUsuarioLogado()` (401 se ausente) exceto onde marcado "públ
 | POST | `/api/pacientes/[id]/reverter-futuras` | `pacientes/[id]/reverter-futuras/route.ts` | Reverte sessões futuras mal marcadas (Realizada/Não realizada) para Agendada | NONE |
 | POST | `/api/pacotes` | `pacotes/route.ts` | Cria pacote + sessões, reativa paciente na renovação — evento Google via outbox (`CALENDAR_CRIAR`, 2026-08-14, enfileirado só depois do COMMIT). Desde 2026-11-16: aceita `frequenciaSemanal`/`diaSemana2`/`horario2` (2x alterna slot 1 e slot 2), valida cada data gerada contra as sessões existentes do paciente (409 listando as datas) dentro de uma `$transaction` com lock; aceita `forcarCadencia` (ADMIN) | `operarAgenda` (2026-11-16; era NONE) |
 | GET | `/api/agenda` | `agenda/route.ts` | Sessões da clínica num intervalo (visão calendário) | NONE |
+| GET | `/api/agenda/ferias-coletivas` | `agenda/ferias-coletivas/route.ts` | Férias coletivas (§17, 2026-11-30): `?aPartirDe=YYYY-MM-DD&semanas=N&mentoria=1` → prévia sem gravar nada + último lote (com a avaliação do desfazer); sem `aPartirDe`, só o último lote | `feriasColetivas` (só ADMIN) |
+| POST | `/api/agenda/ferias-coletivas` | `agenda/ferias-coletivas/route.ts` | Aplica as férias: `{ aPartirDe, semanas, incluirMentoria, totalPrevia }` — uma transação; total diferente do recalculado → 409 | `feriasColetivas` (só ADMIN) |
+| POST | `/api/agenda/ferias-coletivas/[id]/desfazer` | `agenda/ferias-coletivas/[id]/desfazer/route.ts` | Desfaz o **último** lote; 409 com `detalhes[]` se alguma sessão foi movida depois ou a data original já passou | `feriasColetivas` (só ADMIN) |
 | GET | `/api/agendamentos` | `agendamentos/route.ts` | Sessões de um paciente (`?pacienteId=`) | NONE |
 | POST | `/api/agendamentos/mentoria` | `agendamentos/mentoria/route.ts` | Cria reunião avulsa de mentorado (sem pacote/numeração) — Meet sempre gerado, via outbox (2026-08-14) | `operarAgenda` |
 | PATCH | `/api/sessoes/[id]` | `sessoes/[id]/route.ts` | Multi-uso: status, cancelar, mover (`ESTA`/`ESTA_E_FUTURAS`), duração, tipo, confirmar — todo sync Google via outbox (2026-08-14); cancelar usa `CALENDAR_REMOVER` com supersede. Desde 2026-11-16: mover e reativar (CANCELADA → outro status) validam cadência com o limite do pacote da sessão, sob lock; `ESTA_E_FUTURAS` em pacote 2x aplica o mesmo delta a todas; aceita `forcarCadencia` (ADMIN) | `operarAgenda` só no branch de mover; resto NONE |
@@ -124,7 +128,7 @@ Toda rota exige `getUsuarioLogado()` (401 se ausente) exceto onde marcado "públ
 - Sino de notificações (`sinoAberto`, ~linha 1487) — busca `/api/notificacoes`, link "Ver todas" → `/tarefas`.
 
 ### `src/app/painel/AgendaCalendario.tsx` (client component — visão calendário)
-- Toolbar: navegação de período + modo Semana/Dia.
+- Toolbar: navegação de período + modo Semana/Dia + "Confirmação do dia" (§10.18) + "Férias coletivas" (§17, só com a prop `podeFeriasColetivas`, que `painel/page.tsx` passa como `pode(papel, "feriasColetivas")` — só ADMIN; abre `FeriasColetivasModal.tsx`).
 - Grid: `DiaColuna` (coluna por dia, cabeçalho fixo, marcadores de hora, layout de sobreposição) renderiza `BlocoSessao` por sessão.
 - **Card de sessão**: componente `BlocoSessao` (~linha 761); root JSX do card em ~linhas 892–972.
 - **Cálculo de altura do bloco** (~linhas 798–803): `top = ((minutos - inicioMin) / ROW_MIN) * rowPx`; `altura = Math.max(46, (duracaoMin / ROW_MIN) * rowPx - 2)`, onde `ROW_MIN = 30` e `rowPx` é recalculado dinamicamente por `recalcularRowPx()` (~linha 335) para caber a janela de expediente na tela, entre `ROW_PX_MIN=34` e `ROW_PX_MAX=52` (padrão inicial `ROW_PX_PADRAO=36`) — não é um pixel fixo.
@@ -177,6 +181,8 @@ Modal de empurrar sessões futuras em N semanas (+ opcionalmente trocar dia da s
 | `validacaoSessao.ts` | `validarStatusSessao()`/`dataEhFutura()` — trava central: sessão futura não pode ser Realizada/Não realizada |
 | `conflitoSemana.ts` | Cadência semanal do paciente (2026-11-16). `validarCadencia({ novaData, outrasSessoes, limite })` → `{ ok: true }` ou `{ ok: false, motivo: "SEMANA_CHEIA" \| "MESMO_DIA" \| "INTERVALO_MINIMO", mensagem }`: conta as sessões não canceladas do paciente (todos os pacotes) na semana `[seg 00:00 SP, seg+7d)` de `inicioSemanaSP`; `limite` = `frequenciaSemanal` do pacote da sessão criada/movida. Limite 1 = qualquer outra sessão na semana bloqueia (comportamento histórico). Limite 2 = no máximo 2, nunca no mesmo dia e com ≥ `INTERVALO_MINIMO_DIAS` (2) dias de calendário entre elas (ter+qui ok, seg+ter não); não valida entre semanas (dom + seg seguinte ok). `validarCadenciaLote(itens, fixas)` valida um conjunto criado/movido de uma vez — cada item contra as fixas e contra os itens anteriores já nas novas datas (colisão entre as movidas) — e devolve todos os conflitos. `existeConflitoDeSemana()` ficou como wrapper de limite 1 (só usado em teste) |
 | `excecaoCadencia.ts` | Infra de servidor da cadência (2026-11-16): `travarPaciente(tx, pacienteId)` (`pg_advisory_xact_lock(hashtext(pacienteId))` via `$executeRaw` — `void` não desserializa em `$queryRaw`), `lerForcarCadencia(body, papel)` (campo ignorado sem `furarTravaSemanal`; motivo ≥ 10 caracteres), `ErroCadencia` (lançado dentro da `$transaction` para rollback), `respostaCadencia()` (409 com `codigo: "CADENCIA"`, `podeForcar`, `conflitos[]`), `registrarExcecaoCadencia(tx, …)` (log `EXCECAO_CADENCIA` com o `tx` da escrita), `OPCOES_TRANSACAO_CADENCIA` (timeout 15s) |
+| `feriasColetivas.ts` | Férias coletivas (§17), regras puras: `deslocarSemanasSP` (mesmo dia/horário de parede em SP, N semanas depois — soma dias de calendário, não ms), `lerParametrosFerias`, `feriadosNacionais`/`domingoDePascoa`, `motivoDiaSemAtendimento` (só sábado, domingo, feriado), `montarPreviaFerias` (linhas por pessoa + avisos de sobreposição, dia sem atendimento e cadência), `avaliarDesfazerFerias` |
+| `feriasColetivasServidor.ts` | Férias coletivas (§17), banco: `filtroSessoesFerias`, `calcularPreviaFerias`, `aplicarFerias`, `carregarUltimoLoteFerias`, `desfazerFerias`, `ErroFerias` |
 | `loteSessoes.ts` | Helpers da ação em lote: elegibilidade, validação de status, texto de log agregado |
 | `finalizacao.ts` | `verificarFinalizacao()` — finaliza pacote+paciente quando todas as sessões são consumidas, sincroniza `Tarefa RENOVACAO` |
 | `tarefas.ts` | `sincronizarTarefaRenovacao()` — cria/conclui `Tarefa RENOVACAO` nos 3 pontos que mudam `Paciente.statusGeral` |
@@ -193,7 +199,7 @@ Modal de empurrar sessões futuras em N semanas (+ opcionalmente trocar dia da s
 
 ## 7. Permissões (`src/lib/permissoes.ts`)
 
-Papéis: `ADMIN` (tudo) ⊃ `PROFISSIONAL` (tudo de OPERADOR + `excluirPaciente`, `editarConfiguracoes`, `gerirIdentidadeVisual`, `gerirIntegracoes`) ⊃ `OPERADOR` (`gerirPacientes`, `operarAgenda`, `gerirTiposAtendimento`). Só `ADMIN` tem `gerirUsuarios`, `criarClinica`, `verLog`, `gerirBilling`, `conectarWhatsapp` (2026-11-06 — Embedded Signup, §10.12) e `furarTravaSemanal` (2026-11-16 — exceção de cadência com motivo, §9).
+Papéis: `ADMIN` (tudo) ⊃ `PROFISSIONAL` (tudo de OPERADOR + `excluirPaciente`, `editarConfiguracoes`, `gerirIdentidadeVisual`, `gerirIntegracoes`) ⊃ `OPERADOR` (`gerirPacientes`, `operarAgenda`, `gerirTiposAtendimento`). Só `ADMIN` tem `gerirUsuarios`, `criarClinica`, `verLog`, `gerirBilling`, `conectarWhatsapp` (2026-11-06 — Embedded Signup, §10.12), `furarTravaSemanal` (2026-11-16 — exceção de cadência com motivo, §9) e `feriasColetivas` (2026-11-30 — aplicar/desfazer férias coletivas, §17).
 
 Capacidades hoje sem nenhuma rota checando (`verLog`, `gerirBilling`) ou checadas só na UI (menu de configurações), não no backend — reconferir se alguma tela nova depender delas.
 
@@ -1299,7 +1305,7 @@ Aba **Funil** do painel (`src/app/painel/page.tsx`, `abaAtiva = "funil"`), compo
 Cartão: nome = `leadNome` → `contatoNome` → nome do paciente casado → `+telefone`; origem = "Planilha · {CTA}" (`leadOrigem = "planilha"`), "Cadastrado na agenda" (sem nenhuma entrada e com paciente casado: conversa aberta por nós, ex. confirmação do dia) ou "Escreveu no WhatsApp"; data da última mensagem; selo "mensagem nova" num Perdido cuja última entrada é posterior à última saída (o estado "fechada" não reabre sozinho). Clique → `/whatsapp?conversa=<id>` (a inbox seleciona a conversa depois da primeira carga da lista).
 
 **Faixa Pacientes.** Pacientes com pelo menos um pacote de tratamento (mentoria nunca entra: mentorado é `MentoriaAluno`). A conta soma os pacotes de tratamento `ATIVO` **vigentes** (com sessão `AGENDADA`/`REAGENDADA` e dentro da validade), para que quem já renovou não caia em Renovação pelo pacote antigo (`etapaPacienteAutomatica`):
-- **Validade** = `Pacote.dataInicial` + 30 (MENSAL) / 60 (BIMESTRAL) / 90 (TRIMESTRAL) dias. AVULSA e PERSONALIZADO não vencem pela data. Não existe data de pagamento no schema (o texto enviado ao paciente fala em "data do pagamento"; decisão de 2026-11-29: contar de `dataInicial`).
+- **Validade** = `Pacote.dataInicial` + 30 (MENSAL) / 60 (BIMESTRAL) / 90 (TRIMESTRAL) dias + `Pacote.validadeExtraDias` (somado pelas férias coletivas, §17; `dataInicial` nunca muda). AVULSA e PERSONALIZADO não vencem pela data. Não existe data de pagamento no schema (o texto enviado ao paciente fala em "data do pagamento"; decisão de 2026-11-29: contar de `dataInicial`).
 - **Encerrado** — sem pacote de tratamento ativo ("sem pacote ativo"), ou nenhum vigente ("validade vencida em dd/mm" / "sem sessões a realizar").
 - **Renovação** — soma das sessões a realizar ≤ 2, ou (quando todos os vigentes têm validade) a maior validade termina em até 7 dias.
 - **Pacote ativo** — o resto. **Em espera** — só manual.
@@ -1318,3 +1324,83 @@ A etapa manual vencida fica no banco, ignorada, até o próximo arrasto. Cartão
 **Migration** `20261129120000_funil_etapa_manual`: `ConversaWhatsapp` + `contatoNome`, `funilEtapaManual`, `funilMotivo`, `funilEtapaManualEm`; `Paciente` + `funilEtapaManual`, `funilMotivo`, `funilEtapaManualEm` (todas nullable). `contatoNome` é gravado por `processarMensagensLead` (webhook) a partir de `contacts[0].profile.name`, melhor esforço; conversas antigas mostram o telefone até a pessoa escrever de novo.
 
 **Limitações**: (1) Muitos tratamentos ativos aparecem como Encerrado por "validade vencida": a validade conta de `dataInicial` e sessões remarcadas costumam passar dos 90 dias. (2) Pacote ATIVO sem nenhuma sessão a realizar (todas canceladas, ou consumidas sem a finalização automática ter rodado) cai em Encerrado. (3) Depois de salvar a ficha aberta pelo Funil, o quadro só atualiza ao reabrir a aba ou voltar à janela.
+
+## 17. Férias coletivas (2026-11-30)
+
+Empurra em lote **todas** as sessões da clínica a partir de uma data por N semanas. Caso real: a clínica para depois de 17/12/2026 e volta em 11/01/2027, então são 3 semanas a partir de 18/12/2026 00:00 SP. Só ADMIN (capacidade `feriasColetivas`). O botão "Férias coletivas" fica na barra da agenda, ao lado de "Confirmação do dia", e abre `src/app/painel/FeriasColetivasModal.tsx`.
+
+| Arquivo | Papel |
+|---|---|
+| `src/lib/feriasColetivas.ts` | Regras puras (testadas em `feriasColetivas.test.ts`) |
+| `src/lib/feriasColetivasServidor.ts` | Prévia, aplicar, último lote, desfazer (testado em `feriasColetivasServidor.test.ts`, Prisma mockado) |
+| `src/app/api/agenda/ferias-coletivas/route.ts` | GET prévia + último lote; POST aplicar (teste de permissão em `route.test.ts`) |
+| `src/app/api/agenda/ferias-coletivas/[id]/desfazer/route.ts` | POST desfazer |
+
+**Recorte**:
+- `clinicaId` da sessão do usuário.
+- `inicio >= aPartirDe`: 00:00 de SP do dia escolhido, que não pode ser antes de hoje.
+- Status `AGENDADA`/`REAGENDADA` e `arquivada = false`.
+- Com `pacienteId`, e também com `alunoId` se "Incluir sessões de mentoria" estiver marcado (desligado por padrão).
+- De 1 a 12 semanas, com limite de 1.000 sessões por lote.
+
+**Data nova** (`deslocarSemanasSP`): `componentesSP` → `criarDataSP(ano, mes, dia + 7N, hora, minuto)`.
+- Mantém o dia da semana e o horário de parede em SP.
+- A virada de mês e de ano é normalizada pelo `Date.UTC`.
+- Se o Brasil voltar a ter horário de verão, o horário de parede continua o mesmo (há teste com as transições de 2018/2019).
+- O empurrar por paciente é diferente: soma `semanas × 7 × 24h` em ms.
+
+**Prévia** (GET, nada é gravado):
+- Totais: sessões, pacientes, mentorados, pacotes e dias extras de validade.
+- Quantas sessões confirmadas perdem o ✅.
+- Lista por pessoa no formato `21/12 seg 14:00 → 11/01 seg 14:00`.
+
+Avisos da prévia (**não bloqueiam** a aplicação):
+- **Mesmo horário depois de mover**: compara pelo intervalo `[início, início + duração)` cada sessão movida com as outras movidas e com as sessões que ficam (não canceladas e não arquivadas, inclusive mentoria fora do recorte).
+- **Dia sem atendimento**: **só** sábado, domingo e feriado nacional. Sexta-feira e 18h são atendimento regular e não geram aviso (decisão de 2026-11-30).
+  - Feriados calculados no código: os fixos (1/1, 21/4, 1/5, 7/9, 12/10, 2/11, 15/11, 20/11, 25/12), mais Carnaval (segunda e terça), Sexta-feira Santa e Corpus Christi a partir da Páscoa.
+  - Não há cadastro de feriado municipal.
+- **Cadência do pacote**: `validarCadenciaLote` por paciente (as sessões movidas contra as demais sessões não canceladas dele). O deslocamento uniforme preserva a cadência; o aviso pega casos de borda.
+
+**Aplicar** (POST): o servidor recalcula o recorte e recusa (409) se o total não bater com o `totalPrevia` mostrado na tela. Tudo roda numa única `prisma.$transaction` (timeout de 60s), tudo ou nada:
+1. Travas e leituras:
+   - `pg_advisory_xact_lock(hashtext("ferias-coletivas:" + clinicaId))` e leitura do recorte.
+   - `travarPaciente` de cada paciente afetado, em ordem fixa, e nova leitura.
+   - Se o recorte mudou entre as duas leituras, 409.
+2. Cria o lote `FeriasColetivas` com data, semanas, mentoria, totais e quem aplicou.
+3. `update` de cada sessão:
+   - `inicio` novo + `camposAoMudarInicio` (§3): perde confirmação, confirmação do dia, aviso de 30 min e link automático.
+   - **Status mantido**: REAGENDADA continua REAGENDADA, ao contrário do empurrar por paciente.
+   - `googleSyncStatus: PENDENTE` se a clínica tem Google.
+4. Grava `FeriasColetivasSessao` com o antes e o depois de cada sessão.
+5. Validade: `Pacote.validadeExtraDias += 7N` em cada pacote com sessão movida e grava `FeriasColetivasPacote` com os dias somados. `dataInicial` não muda.
+6. Fila do Google na mesma transação (`createMany`):
+   - `CALENDAR_ATUALIZAR` mantém o mesmo evento e o mesmo Meet; o ✅ some do título.
+   - `CALENDAR_CRIAR` para sessão sem evento.
+7. `LogAuditoria` `FERIAS_COLETIVAS`, gravado com o `tx`, não com `registrarLog`.
+
+Depois do commit, há um único `dispararProcessamentoImediato()` (exportado de `sincronizacao.ts`; lote de 5). O resto vai pelo cron da sincronização, a 25 por execução: cerca de 78 sessões levam umas 4 execuções.
+
+**Desfazer** (só o **último** lote da clínica, uma vez): roda numa transação com as mesmas travas. `avaliarDesfazerFerias` separa as sessões em três grupos:
+- **Bloqueios** (409 com a lista em `detalhes`; nada muda):
+  - sessão ativa com início diferente do `inicioDepois` gravado (movida à mão depois);
+  - data original que já passou.
+- **Ficam onde estão**: sessão que virou realizada, não realizada ou cancelada, foi arquivada ou foi excluída.
+- **Voltam**: as demais, para `inicioAntes`, com `camposAoMudarInicio` e `CALENDAR_ATUALIZAR`/`CRIAR`.
+
+Ao desfazer:
+- Os pacotes perdem os dias somados: `validadeExtraDias -= diasAdicionados`.
+- O lote ganha `desfeitoEm`/`desfeitoPorId`, e é gravado o log `FERIAS_COLETIVAS_DESFEITA`.
+- A tela mostra o último lote, os bloqueios e quem fica, e pede confirmação em dois cliques.
+
+**Migration** `20261201120000_ferias_coletivas`:
+- `Pacote` + `validadeExtraDias INTEGER NOT NULL DEFAULT 0`.
+- `FeriasColetivas`: FK `Clinica` RESTRICT; `usuarioId`/`desfeitoPorId` → `Usuario` SET NULL.
+- `FeriasColetivasSessao`: FK do lote e de `Agendamento` CASCADE.
+- `FeriasColetivasPacote`: PK `feriasId`+`pacoteId`; FK do lote e de `Pacote` CASCADE.
+- Índices `(clinicaId, aplicadoEm)`, `feriasId` e `agendamentoId`.
+
+**Não faz**:
+- Não muda dia nem horário (só empurra semanas).
+- Não pula feriado sozinho (só avisa).
+- Não manda mensagem ao paciente.
+- Não move sessão de mentoria sem a caixa marcada.

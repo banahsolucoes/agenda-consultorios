@@ -45,6 +45,8 @@ export interface PacoteFunil {
   status: string;
   dataInicial: Date;
   criadoEm: Date;
+  // Dias extras de validade (férias coletivas, §17). Ausente = 0.
+  validadeExtraDias?: number;
 }
 
 export interface EtapaManualGravada {
@@ -153,7 +155,8 @@ export function avaliacaoFutura(p: Pick<PacienteFunil, "sessoes">, agora: Date):
   return menor;
 }
 
-// Validade contada de Pacote.dataInicial; AVULSA e PERSONALIZADO só por sessões.
+// Validade contada de Pacote.dataInicial (+ Pacote.validadeExtraDias, que as
+// férias coletivas somam, §17); AVULSA e PERSONALIZADO só por sessões.
 export function diasValidade(tipo: string): number | null {
   switch (tipo) {
     case "MENSAL":
@@ -167,9 +170,10 @@ export function diasValidade(tipo: string): number | null {
   }
 }
 
-export function fimValidade(pacote: Pick<PacoteFunil, "tipo" | "dataInicial">): Date | null {
+export function fimValidade(pacote: Pick<PacoteFunil, "tipo" | "dataInicial" | "validadeExtraDias">): Date | null {
   const dias = diasValidade(pacote.tipo);
-  return dias === null ? null : new Date(pacote.dataInicial.getTime() + dias * DIA_MS);
+  if (dias === null) return null;
+  return new Date(pacote.dataInicial.getTime() + (dias + (pacote.validadeExtraDias ?? 0)) * DIA_MS);
 }
 
 function sessoesRestantes(pacote: PacoteFunil, sessoes: SessaoFunil[]): number {

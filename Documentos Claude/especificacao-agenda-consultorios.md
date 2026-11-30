@@ -110,6 +110,7 @@ Execução real autorizada e concluída contra `pamela-rachid`: fase `vazios` gr
 | frequenciaSemanal | int | 1 (padrão) ou 2 sessões por semana — 2026-11-16, ver §5.11 |
 | diaSemana2 | enum DiaSemana, opcional | 2º dia da semana ("slot 2") — só com frequência 2 |
 | horario2 | text HH:MM, opcional | horário do slot 2 — só com frequência 2 |
+| validadeExtraDias | int, padrão 0 | dias somados à validade (férias coletivas, §11.13) — 2026-11-30 |
 
 ### Agendamento (Sessão)
 | Campo | Tipo | Notas |
@@ -516,11 +517,50 @@ Cartão: nome, origem (Planilha · CTA / Escreveu no WhatsApp / Cadastrado na ag
 - **Em espera**: só à mão.
 - **Encerrado**: pacote finalizado/cancelado ou validade vencida, sem pacote ativo novo.
 
-Validade contada da data da primeira sessão do pacote: mensal 30 dias, bimestral 60, trimestral 90; avulsa e personalizado só pelo número de sessões. Cartão: nome, "Trimestral · 5/12", próxima sessão (ou a última). Clique abre a ficha.
+Validade contada da data da primeira sessão do pacote: mensal 30 dias, bimestral 60, trimestral 90, mais os dias somados pelas férias coletivas (§11.13); avulsa e personalizado só pelo número de sessões. Cartão: nome, "Trimestral · 5/12", próxima sessão (ou a última). Clique abre a ficha.
 
 **Arrastar**: grava uma etapa manual, que vale mais que o cálculo até acontecer algo novo: no lead, uma mensagem nova da pessoa ou um agendamento novo; no paciente, um pacote novo ou um agendamento novo. Aí o cálculo volta a valer. Mover sessão de horário, mudar status ou mandar mensagem não conta. Em Perdido e Em espera aparece um campo de motivo (pode ficar vazio). Soltar na coluna que o cálculo já daria desfaz a etapa manual. O cartão movido à mão mostra o selo "manual".
 
 Permissão: leads com a mesma da inbox do WhatsApp; pacientes para quem opera a agenda. Detalhe técnico em `ARCHITECTURE.md` §16.
+
+### 11.13 Férias coletivas (2026-11-30)
+
+Botão **Férias coletivas** na barra da agenda, ao lado de "Confirmação do dia". Só o administrador vê e usa.
+
+**O que faz**: empurra **todas** as sessões agendadas da clínica, a partir de uma data, em N semanas. Cada sessão mantém o dia da semana e o horário.
+- Exemplo: a clínica para depois de 17/12/2026 e volta em 11/01/2027. A partir de 18/12/2026, empurrar 3 semanas: a sessão de seg 21/12 14:00 vai para seg 11/01 14:00.
+
+**Campos**:
+- "A partir de" (hoje ou depois).
+- "Empurrar quantas semanas" (1 a 12).
+- "Incluir sessões de mentoria" (desligado por padrão; só aparece na clínica com mentoria).
+
+**Ver prévia** (nada é gravado):
+- Totais de sessões, pacientes e pacotes.
+- Quantas sessões confirmadas perdem o ✅.
+- A lista por paciente ("21/12 seg 14:00 → 11/01 seg 14:00").
+- Avisos que não impedem aplicar:
+  - **mesmo horário** de outra sessão depois de mover;
+  - **dia sem atendimento**, que é só sábado, domingo e feriado nacional (sexta e 18h são atendimento normal e não geram aviso);
+  - **cadência** do pacote.
+
+**Aplicar**: tem confirmação em dois cliques. Move só sessões agendadas ou reagendadas, não arquivadas (realizadas e canceladas ficam). Tudo de uma vez: se algo falhar, nada é movido. Se a agenda mudou depois da prévia, o sistema pede para ver a prévia de novo.
+
+Cada sessão movida:
+- mantém o status;
+- perde a confirmação, como qualquer sessão que muda de horário (§5.8);
+- tem o Google Agenda atualizado em segundo plano, com o mesmo evento e o mesmo link do Meet.
+
+Os pacotes das sessões movidas ganham N × 7 dias de validade no Funil (§11.12); a data inicial do pacote não muda. Fica registrado no log de auditoria.
+
+**Desfazer**: só o último lote aplicado, uma vez. Cada sessão do lote tem um destino:
+- **Bloqueia, com a lista**: sessão do lote que foi movida à mão depois, ou sessão cuja data original já passou.
+- **Fica onde está**: sessão que foi realizada, cancelada ou arquivada.
+- **Volta à data original**: as demais (perdem a confirmação de novo).
+
+Os pacotes perdem os dias de validade que tinham ganhado.
+
+Detalhe técnico em `ARCHITECTURE.md` §17.
 
 ---
 

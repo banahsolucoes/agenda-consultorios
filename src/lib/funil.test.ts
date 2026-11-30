@@ -186,6 +186,18 @@ describe("etapaPacienteAutomatica (colunas de Pacientes)", () => {
     expect(fimValidade({ tipo: "PERSONALIZADO", dataInicial: d })).toBeNull();
   });
 
+  it("férias coletivas: validadeExtraDias soma à validade sem mexer em dataInicial", () => {
+    const d = diasAtras(0);
+    expect(fimValidade({ tipo: "TRIMESTRAL", dataInicial: d, validadeExtraDias: 21 })?.getTime()).toBe(d.getTime() + 111 * DIA);
+    expect(fimValidade({ tipo: "PERSONALIZADO", dataInicial: d, validadeExtraDias: 21 })).toBeNull();
+  });
+
+  it("férias coletivas: trimestral vencido há 5 dias volta a ser vigente com +21 dias", () => {
+    const t = trimestral("pc1", 95, 3, 9);
+    const estendido = { ...t.pacote, validadeExtraDias: 21 };
+    expect(etapaPacienteAutomatica({ pacotes: [estendido], sessoes: t.sessoes }, agora).etapa).not.toBe("ENCERRADO");
+  });
+
   it("validade vencida com sessões sobrando → Encerrado", () => {
     const t = trimestral("pc1", 95, 3, 9);
     expect(etapaPacienteAutomatica({ pacotes: [t.pacote], sessoes: t.sessoes }, agora).etapa).toBe("ENCERRADO");

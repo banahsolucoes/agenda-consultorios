@@ -86,7 +86,7 @@ export async function enfileirar(
 // nesse contexto, por isso o try/catch aqui nunca deixa esse erro escapar
 // para enfileirar() — que é o que a rota HTTP realmente depende de não
 // lançar (o registro já está gravado na fila de qualquer forma).
-function dispararProcessamentoImediato(): void {
+export function dispararProcessamentoImediato(): void {
   try {
     after(async () => {
       try {

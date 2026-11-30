@@ -44,7 +44,9 @@ export async function carregarDadosFunil(
         funilEtapaManual: true,
         funilMotivo: true,
         funilEtapaManualEm: true,
-        pacotes: { select: { id: true, tipo: true, status: true, dataInicial: true, criadoEm: true } },
+        pacotes: {
+          select: { id: true, tipo: true, status: true, dataInicial: true, criadoEm: true, validadeExtraDias: true },
+        },
         agendamentos: {
           select: {
             pacoteId: true,

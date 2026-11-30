@@ -1806,6 +1806,7 @@ export default function PainelPage() {
           <FunilKanban onAbrirPaciente={(pacienteId) => abrirModalEdicao(pacienteId)} />
         ) : abaAtiva === "agenda" ? (
           <AgendaCalendario
+            podeFeriasColetivas={papel !== null && pode(papel, "feriasColetivas")}
             onEditarPaciente={(pacienteId) => {
               abrirModalEdicao(pacienteId);
             }}

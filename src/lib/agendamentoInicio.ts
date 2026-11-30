@@ -4,6 +4,7 @@
 //   - sessoes/[id] PATCH (mover "esta" e "esta e as futuras", inclui arrastar na agenda)
 //   - pacientes/[id]/empurrar
 //   - pacientes/[id]/adiar (trazer)
+//   - férias coletivas: aplicar e desfazer (src/lib/feriasColetivasServidor.ts, §17)
 // Só quando o início realmente muda: mudar duração, tipo, status ou outro
 // campo não mexe na confirmação. O título do evento no Google perde o ✅
 // porque esses pontos já enfileiram CALENDAR_ATUALIZAR e o worker relê

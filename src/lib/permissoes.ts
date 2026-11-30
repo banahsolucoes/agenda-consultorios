@@ -18,7 +18,8 @@ export type Capacidade =
   | "gerirBilling"
   | "atenderWhatsapp"
   | "conectarWhatsapp"
-  | "furarTravaSemanal";
+  | "furarTravaSemanal"
+  | "feriasColetivas";
 
 /**
  * Papel do usuário no sistema.
@@ -36,6 +37,8 @@ export type Papel = "ADMIN" | "PROFISSIONAL" | "OPERADOR";
  * conectarWhatsapp (Embedded Signup, 2026-11-06): só ADMIN.
  * furarTravaSemanal (2026-11-16): só ADMIN — permite forçar, com motivo,
  * uma operação que viola a cadência semanal do paciente (forcarCadencia).
+ * feriasColetivas (2026-11-30): só ADMIN — empurrar em lote todas as sessões
+ * a partir de uma data (e desfazer o último lote), ARCHITECTURE.md §17.
  */
 export const capacidadesPorPapel: Record<Papel, Record<Capacidade, boolean>> = {
   ADMIN: {
@@ -54,6 +57,7 @@ export const capacidadesPorPapel: Record<Papel, Record<Capacidade, boolean>> = {
     atenderWhatsapp: true,
     conectarWhatsapp: true,
     furarTravaSemanal: true,
+    feriasColetivas: true,
   },
   PROFISSIONAL: {
     gerirPacientes: true,
@@ -71,6 +75,7 @@ export const capacidadesPorPapel: Record<Papel, Record<Capacidade, boolean>> = {
     atenderWhatsapp: true,
     conectarWhatsapp: false,
     furarTravaSemanal: false,
+    feriasColetivas: false,
   },
   OPERADOR: {
     gerirPacientes: true,
@@ -88,6 +93,7 @@ export const capacidadesPorPapel: Record<Papel, Record<Capacidade, boolean>> = {
     atenderWhatsapp: true,
     conectarWhatsapp: false,
     furarTravaSemanal: false,
+    feriasColetivas: false,
   },
 };
 

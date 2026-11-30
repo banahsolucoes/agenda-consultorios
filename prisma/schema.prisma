@@ -124,6 +124,8 @@ model Clinica {
 
   convitesResgatados ConviteClinica[]
 
+  feriasColetivas FeriasColetivas[]
+
   updatedAt DateTime @default(now()) @updatedAt
 }
 
@@ -174,6 +176,9 @@ model Usuario {
 
   clinica Clinica        @relation(fields: [clinicaId], references: [id])
   logs    LogAuditoria[]
+
+  feriasAplicadas FeriasColetivas[] @relation("FeriasAplicadasPor")
+  feriasDesfeitas FeriasColetivas[] @relation("FeriasDesfeitasPor")
 }
 
 // Convite de uso único para o cadastro público de clínica nova
@@ -307,9 +312,14 @@ model Pacote {
   frequenciaSemanal Int        @default(1)
   diaSemana2        DiaSemana?
   horario2          String?
+  // Dias somados à validade do Funil (fimValidade = dataInicial + 30/60/90 +
+  // validadeExtraDias) — hoje só pelas Férias coletivas (§17).
+  // dataInicial nunca muda por isso.
+  validadeExtraDias Int        @default(0)
 
-  paciente     Paciente      @relation(fields: [pacienteId], references: [id])
-  agendamentos Agendamento[]
+  paciente        Paciente                @relation(fields: [pacienteId], references: [id])
+  agendamentos    Agendamento[]
+  feriasColetivas FeriasColetivasPacote[]
 
   @@index([pacienteId])
 }
@@ -359,6 +369,7 @@ model Agendamento {
   aluno      MentoriaAluno? @relation(fields: [alunoId], references: [id])
   tipoSessao TipoSessao?    @relation(fields: [tipoSessaoId], references: [id], onDelete: Restrict)
   mensagensWhatsapp MensagemWhatsapp[]
+  feriasColetivas   FeriasColetivasSessao[]
 
   @@index([clinicaId])
   @@index([pacienteId])
@@ -672,6 +683,57 @@ enum SincronizacaoStatus {
   PROCESSANDO
   CONCLUIDO
   FALHA
+}
+
+// Férias coletivas (ARCHITECTURE.md §17): um lote = um "empurrar todas as
+// sessões a partir de aPartirDe em N semanas". Guarda o antes/depois de cada
+// sessão e os dias somados a cada pacote, para a prévia do desfazer e o
+// desfazer em si.
+model FeriasColetivas {
+  id              String    @id @default(uuid())
+  clinicaId       String
+  usuarioId       String?
+  aPartirDe       DateTime
+  semanas         Int
+  incluiuMentoria Boolean   @default(false)
+  totalSessoes    Int
+  totalPacientes  Int
+  aplicadoEm      DateTime  @default(now())
+  desfeitoEm      DateTime?
+  desfeitoPorId   String?
+
+  clinica     Clinica                 @relation(fields: [clinicaId], references: [id])
+  usuario     Usuario?                @relation("FeriasAplicadasPor", fields: [usuarioId], references: [id], onDelete: SetNull)
+  desfeitoPor Usuario?                @relation("FeriasDesfeitasPor", fields: [desfeitoPorId], references: [id], onDelete: SetNull)
+  sessoes     FeriasColetivasSessao[]
+  pacotes     FeriasColetivasPacote[]
+
+  @@index([clinicaId, aplicadoEm])
+}
+
+model FeriasColetivasSessao {
+  id            String   @id @default(uuid())
+  feriasId      String
+  agendamentoId String
+  inicioAntes   DateTime
+  inicioDepois  DateTime
+
+  ferias      FeriasColetivas @relation(fields: [feriasId], references: [id], onDelete: Cascade)
+  agendamento Agendamento     @relation(fields: [agendamentoId], references: [id], onDelete: Cascade)
+
+  @@index([feriasId])
+  @@index([agendamentoId])
+}
+
+model FeriasColetivasPacote {
+  feriasId        String
+  pacoteId        String
+  diasAdicionados Int
+
+  ferias FeriasColetivas @relation(fields: [feriasId], references: [id], onDelete: Cascade)
+  pacote Pacote          @relation(fields: [pacoteId], references: [id], onDelete: Cascade)
+
+  @@id([feriasId, pacoteId])
 }
 
 model SincronizacaoPendente {

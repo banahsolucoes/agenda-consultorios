@@ -24,6 +24,7 @@ import {
 } from "@/lib/templatesMensagem";
 import DatePickerSP from "./DatePickerSP";
 import ConfirmacaoDiaModal from "./ConfirmacaoDiaModal";
+import FeriasColetivasModal from "./FeriasColetivasModal";
 import AnamneseModal from "./AnamneseModal";
 import EmpurrarModal from "@/components/EmpurrarModal";
 import { useForcarCadencia } from "@/components/ForcarCadenciaModal";
@@ -284,8 +285,11 @@ function corPontoStatus(status: string) {
 
 export default function AgendaCalendario({
   onEditarPaciente,
+  podeFeriasColetivas = false,
 }: {
   onEditarPaciente: (pacienteId: string) => void;
+  // Botão "Férias coletivas" (§17): só ADMIN (capacidade feriasColetivas).
+  podeFeriasColetivas?: boolean;
 }) {
   const [modo, setModo] = useState<"semana" | "dia">("semana");
   const [refData, setRefData] = useState(() => normalizarData(new Date()));
@@ -310,6 +314,7 @@ export default function AgendaCalendario({
   const { enviarComCadencia, modalForcarCadencia } = useForcarCadencia();
   const [modalNovo, setModalNovo] = useState(false);
   const [modalConfirmacaoDia, setModalConfirmacaoDia] = useState(false);
+  const [modalFerias, setModalFerias] = useState(false);
   // Alvo de um drag que tem irmã futura elegível — aguarda a escolha do
   // usuário no EscopoMoveModal antes de mover qualquer coisa (nem local, nem
   // no servidor).
@@ -728,6 +733,14 @@ export default function AgendaCalendario({
           >
             Confirmação do dia
           </button>
+          {podeFeriasColetivas && (
+            <button
+              onClick={() => setModalFerias(true)}
+              className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium text-fg hover:bg-bg"
+            >
+              Férias coletivas
+            </button>
+          )}
           <button
             onClick={() => setModalNovo(true)}
             className="rounded-lg border border-gold bg-gold/10 px-3 py-1.5 text-sm font-medium text-gold hover:bg-gold/20"
@@ -897,6 +910,14 @@ export default function AgendaCalendario({
           dataInicial={dataISODeData(somarDiasSP(new Date(), 1))}
           onFechar={() => setModalConfirmacaoDia(false)}
           onEnviado={() => carregarSessoes()}
+        />
+      )}
+
+      {modalFerias && (
+        <FeriasColetivasModal
+          mentoriaAtivada={clinica?.mentoriaAtivada ?? false}
+          onFechar={() => setModalFerias(false)}
+          onAlterado={() => carregarSessoes()}
         />
       )}
     </div>
