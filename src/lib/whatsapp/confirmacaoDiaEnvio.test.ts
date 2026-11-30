@@ -12,6 +12,8 @@ const notificacao = vi.hoisted(() => ({ enviarNotificacaoHumano: vi.fn() }));
 const humano = vi.hoisted(() => ({ consultarHumanoRecente: vi.fn() }));
 const sinc = vi.hoisted(() => ({ enfileirar: vi.fn() }));
 const ia = vi.hoisted(() => ({ resumirPreferenciaReagendamento: vi.fn() }));
+const classificador = vi.hoisted(() => ({ classificarRespostaConfirmacao: vi.fn() }));
+const linkMeet = vi.hoisted(() => ({ agendarLinkMeetAposSim: vi.fn() }));
 
 vi.mock("@/lib/prisma", () => ({ prisma }));
 vi.mock("@/lib/whatsapp/enviarMensagem", () => envio);
@@ -19,6 +21,8 @@ vi.mock("@/lib/ia/responderWhatsapp", () => notificacao);
 vi.mock("@/lib/ia/responderLead", () => humano);
 vi.mock("@/lib/sincronizacao", () => sinc);
 vi.mock("@/lib/ia/resumirPreferencia", () => ia);
+vi.mock("@/lib/ia/classificarRespostaConfirmacao", () => classificador);
+vi.mock("@/lib/whatsapp/linkMeetAutoEnvio", () => linkMeet);
 vi.mock("@/lib/ia/leadRegras", async (original) => ({
   ...(await original<typeof import("@/lib/ia/leadRegras")>()),
   ESPERA_RAJADA_MS: 0,
@@ -93,6 +97,8 @@ beforeEach(() => {
   envio.enviarTemplateCorpo.mockResolvedValue({ sucesso: true, wamid: "wamid.modelo", waId: "551187654321" });
   envio.enviarMensagemLivre.mockResolvedValue({ sucesso: true, wamid: "wamid.out" });
   humano.consultarHumanoRecente.mockResolvedValue(false);
+  classificador.classificarRespostaConfirmacao.mockResolvedValue(null);
+  linkMeet.agendarLinkMeetAposSim.mockResolvedValue({ acao: "nada", motivo: "trava desligada" });
 });
 
 describe("prévia", () => {
@@ -229,6 +235,14 @@ describe("resposta pelo botão", () => {
       agendamentoId: "ag1",
     });
     expect(notificacao.enviarNotificacaoHumano).not.toHaveBeenCalled();
+    // Depois das 3 mensagens, agenda o link do Meet automático.
+    expect(linkMeet.agendarLinkMeetAposSim).toHaveBeenCalledWith({ agendamentoId: "ag1", conversaId: "conv1" });
+  });
+
+  it("SIM com falha no envio das mensagens → não agenda o link", async () => {
+    envio.enviarMensagemLivre.mockResolvedValue({ sucesso: false, erro: "x" });
+    await rodar([botao("CONFDIA:SIM:ag1", "SIM", null)]);
+    expect(linkMeet.agendarLinkMeetAposSim).not.toHaveBeenCalled();
   });
 
   it("SIM pelo context.id (sem payload nosso) casa com o modelo enviado", async () => {
@@ -311,6 +325,8 @@ describe("resposta digitada", () => {
     agendamentoId: "ag1",
     agendamento: {
       inicio: inicioSessao,
+      status: "AGENDADA",
+      arquivada: false,
       confirmacaoDiaEnviadaEm: new Date("2099-11-26T12:00:00Z"),
       confirmacaoDiaResposta: null,
       ...agendamento,
@@ -334,11 +350,14 @@ describe("resposta digitada", () => {
     expect(prisma.agendamento.updateMany.mock.calls[0][0].data).toMatchObject({ confirmacaoDiaResposta: "NAO" });
   });
 
-  it("outra coisa → avisa a equipe e não responde", async () => {
+  it("outra coisa e IA indisponível → avisa a equipe e não responde", async () => {
     prisma.mensagemWhatsapp.findFirst.mockImplementation(async ({ where }) =>
-      where.conversaId ? modeloPendente() : { id: "msg-modelo" }
+      where.direcao === "entrada" ? { id: "m-in" } : where.conversaId ? modeloPendente() : { id: "msg-modelo" }
     );
+    prisma.mensagemWhatsapp.findMany.mockResolvedValue([{ texto: "posso trocar para as 16h?" }]);
     expect(await rodar([texto("posso trocar para as 16h?")])).not.toBeNull();
+    expect(classificador.classificarRespostaConfirmacao).toHaveBeenCalled();
+    expect(notificacao.enviarNotificacaoHumano).toHaveBeenCalledWith(expect.stringContaining("IA indisponível"));
     expect(prisma.agendamento.updateMany).not.toHaveBeenCalled();
     expect(envio.enviarMensagemLivre).not.toHaveBeenCalled();
     expect(notificacao.enviarNotificacaoHumano).toHaveBeenCalledWith(expect.stringContaining("posso trocar para as 16h?"));
@@ -405,5 +424,168 @@ describe("modo REAGENDAMENTO", () => {
     await rodar([texto("terça")], "reagendamento");
     expect(envio.enviarMensagemLivre).not.toHaveBeenCalled();
     expect(notificacao.enviarNotificacaoHumano).not.toHaveBeenCalled();
+  });
+});
+
+describe("resposta digitada interpretada pela IA (mockada)", () => {
+  // Sessão do caso real: 02/12 (quarta) às 16h15 em SP.
+  const inicio1615 = new Date("2099-12-02T19:15:00Z");
+  const textoModelo = "Oiê, Ana! … dia *02/12 (quarta-feira)*, às *16h15*.";
+  const enviadoEm = new Date("2099-12-01T12:00:00Z");
+  const modeloEnviado = {
+    id: "msg-modelo",
+    agendamentoId: "ag1",
+    agendamento: {
+      inicio: inicio1615,
+      status: "AGENDADA",
+      arquivada: false,
+      confirmacaoDiaEnviadaEm: enviadoEm,
+      confirmacaoDiaResposta: null,
+    },
+  };
+
+  function prepararConversa(mensagens: string[], ultimaEntradaId = "m-in") {
+    prisma.agendamento.findUnique.mockResolvedValue(sessao({ inicio: inicio1615 }));
+    prisma.mensagemWhatsapp.findFirst.mockImplementation(async ({ where }) =>
+      where.direcao === "entrada" ? { id: ultimaEntradaId } : where.conversaId ? modeloEnviado : { id: "msg-modelo" }
+    );
+    prisma.mensagemWhatsapp.findUnique.mockImplementation(async ({ where }) =>
+      where.id === "msg-modelo" ? { texto: textoModelo, criadoEm: enviadoEm } : null
+    );
+    prisma.mensagemWhatsapp.findMany.mockResolvedValue(mensagens.map((t) => ({ texto: t })));
+  }
+  const iaDiz = (intencao: "SIM" | "NAO" | "OUTRO", confianca: "alta" | "baixa" = "alta") =>
+    classificador.classificarRespostaConfirmacao.mockResolvedValue({ intencao, confianca });
+
+  it("caso real: 'Olá bom dia Tudo bem?? Pode ser sim dia 2 às 16:15' → SIM (mesmo fluxo do botão)", async () => {
+    const msg = "Olá bom dia Tudo bem?? Pode ser sim dia 2 às 16:15";
+    prepararConversa([msg]);
+    iaDiz("SIM");
+    await rodar([texto(msg)]);
+    expect(classificador.classificarRespostaConfirmacao).toHaveBeenCalledWith({
+      textoModelo,
+      data: "02/12 (quarta-feira)",
+      hora: "16h15",
+      mensagens: [msg],
+    });
+    expect(prisma.agendamento.updateMany.mock.calls[0][0].data).toMatchObject({ confirmada: true, confirmacaoDiaResposta: "SIM" });
+    expect(envio.enviarMensagemLivre.mock.calls[0][1]).toBe("Sessão confirmada! 💜 Te esperamos no dia 02/12 (quarta-feira), às 16h15.");
+    expect(envio.enviarMensagemLivre).toHaveBeenCalledTimes(3);
+    expect(linkMeet.agendarLinkMeetAposSim).toHaveBeenCalled();
+    expect(notificacao.enviarNotificacaoHumano).not.toHaveBeenCalled();
+  });
+
+  it("'confirmadíssimo, obrigada!' → SIM", async () => {
+    prepararConversa(["confirmadíssimo, obrigada!"]);
+    iaDiz("SIM");
+    await rodar([texto("confirmadíssimo, obrigada!")]);
+    expect(prisma.agendamento.updateMany.mock.calls[0][0].data).toMatchObject({ confirmada: true });
+    expect(envio.enviarMensagemLivre).toHaveBeenCalledTimes(3);
+  });
+
+  it("'não vou conseguir, posso trocar pra quinta?' → NÃO (modo reagendamento)", async () => {
+    prepararConversa(["não vou conseguir, posso trocar pra quinta?"]);
+    iaDiz("NAO");
+    await rodar([texto("não vou conseguir, posso trocar pra quinta?")]);
+    expect(prisma.agendamento.updateMany.mock.calls[0][0].data).toEqual({
+      confirmacaoDiaRespostaEm: expect.any(Date),
+      confirmacaoDiaResposta: "NAO",
+    });
+    expect(prisma.conversaWhatsapp.update).toHaveBeenCalledWith({ where: { id: "conv1" }, data: { estado: "reagendamento" } });
+  });
+
+  it("'qual o endereço mesmo?' → OUTRO → só avisa a equipe", async () => {
+    prepararConversa(["qual o endereço mesmo?"]);
+    iaDiz("OUTRO");
+    await rodar([texto("qual o endereço mesmo?")]);
+    expect(prisma.agendamento.updateMany).not.toHaveBeenCalled();
+    expect(envio.enviarMensagemLivre).not.toHaveBeenCalled();
+    expect(notificacao.enviarNotificacaoHumano).toHaveBeenCalledWith(expect.stringContaining("IA: outro assunto"));
+  });
+
+  it("'sim, mas pode ser às 17h?' → OUTRO → só avisa a equipe", async () => {
+    prepararConversa(["sim, mas pode ser às 17h?"]);
+    iaDiz("OUTRO");
+    await rodar([texto("sim, mas pode ser às 17h?")]);
+    expect(prisma.agendamento.updateMany).not.toHaveBeenCalled();
+    expect(notificacao.enviarNotificacaoHumano).toHaveBeenCalled();
+  });
+
+  it("IA erra e diz SIM para 'sim, mas pode ser às 17h?' → trava de horário segura e avisa a equipe", async () => {
+    prepararConversa(["sim, mas pode ser às 17h?"]);
+    iaDiz("SIM");
+    await rodar([texto("sim, mas pode ser às 17h?")]);
+    expect(prisma.agendamento.updateMany).not.toHaveBeenCalled();
+    expect(envio.enviarMensagemLivre).not.toHaveBeenCalled();
+    expect(notificacao.enviarNotificacaoHumano).toHaveBeenCalledWith(expect.stringContaining("data ou horário diferente"));
+  });
+
+  it("confiança baixa → só avisa a equipe", async () => {
+    prepararConversa(["acho que dá sim"]);
+    iaDiz("SIM", "baixa");
+    await rodar([texto("acho que dá sim")]);
+    expect(prisma.agendamento.updateMany).not.toHaveBeenCalled();
+    expect(notificacao.enviarNotificacaoHumano).toHaveBeenCalledWith(expect.stringContaining("confiança baixa"));
+  });
+
+  it("rajada: só a última mensagem classifica, com todas as mensagens desde o modelo", async () => {
+    const rajada = ["Olá bom dia", "Tudo bem??", "Pode ser sim dia 2 às 16:15"];
+    prepararConversa(rajada, "m-outra");
+    iaDiz("SIM");
+    await rodar([texto("Olá bom dia")]); // não é a última entrada → nada
+    expect(classificador.classificarRespostaConfirmacao).not.toHaveBeenCalled();
+    expect(notificacao.enviarNotificacaoHumano).not.toHaveBeenCalled();
+
+    prepararConversa(rajada, "m-in");
+    await rodar([texto("Pode ser sim dia 2 às 16:15")]);
+    expect(classificador.classificarRespostaConfirmacao.mock.calls[0][0].mensagens).toEqual(rajada);
+    expect(prisma.mensagemWhatsapp.findMany.mock.calls[0][0].where).toMatchObject({
+      conversaId: "conv1",
+      direcao: "entrada",
+      criadoEm: { gt: enviadoEm },
+    });
+    expect(prisma.agendamento.updateMany.mock.calls[0][0].data).toMatchObject({ confirmada: true });
+  });
+
+  it("respondida pelo botão durante a espera → nada", async () => {
+    prepararConversa(["pode ser sim, obrigada"]);
+    prisma.agendamento.findUnique.mockResolvedValue(sessao({ inicio: inicio1615, confirmacaoDiaResposta: "SIM" }));
+    iaDiz("SIM");
+    await rodar([texto("pode ser sim, obrigada")]);
+    expect(classificador.classificarRespostaConfirmacao).not.toHaveBeenCalled();
+    expect(prisma.agendamento.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("WHATSAPP_IA_ATIVA=false → não chama a IA, só avisa", async () => {
+    vi.stubEnv("WHATSAPP_IA_ATIVA", "false");
+    try {
+      prepararConversa(["pode ser sim, obrigada"]);
+      await rodar([texto("pode ser sim, obrigada")]);
+      expect(classificador.classificarRespostaConfirmacao).not.toHaveBeenCalled();
+      expect(notificacao.enviarNotificacaoHumano).toHaveBeenCalledWith(expect.stringContaining("IA desligada"));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("sessão não está mais AGENDADA → não chama a IA, avisa como antes", async () => {
+    prepararConversa(["pode ser sim, obrigada"]);
+    prisma.mensagemWhatsapp.findFirst.mockImplementation(async ({ where }) =>
+      where.conversaId
+        ? { ...modeloEnviado, agendamento: { ...modeloEnviado.agendamento, status: "REAGENDADA" } }
+        : { id: "msg-modelo" }
+    );
+    await rodar([texto("pode ser sim, obrigada")]);
+    expect(classificador.classificarRespostaConfirmacao).not.toHaveBeenCalled();
+    expect(notificacao.enviarNotificacaoHumano).toHaveBeenCalledWith(expect.stringContaining("resposta digitada não reconhecida"));
+  });
+
+  it("modelo antigo (horário mudou e houve novo envio) → não chama a IA", async () => {
+    prepararConversa(["pode ser sim, obrigada"]);
+    prisma.mensagemWhatsapp.findFirst.mockImplementation(async ({ where }) =>
+      where.conversaId ? modeloEnviado : { id: "msg-modelo-novo" }
+    );
+    await rodar([texto("pode ser sim, obrigada")]);
+    expect(classificador.classificarRespostaConfirmacao).not.toHaveBeenCalled();
   });
 });

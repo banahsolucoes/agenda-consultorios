@@ -345,6 +345,11 @@ model Agendamento {
   confirmacaoDiaEnviadaEm   DateTime?
   confirmacaoDiaRespostaEm  DateTime?
   confirmacaoDiaResposta    String?
+  // Link do Meet automático depois do SIM da confirmação do dia (§10.18).
+  // PrevistoEm = quando o cron deve enviar; EnviadoEm = idempotência. Os dois
+  // zeram quando o início muda (camposAoMudarInicio).
+  linkMeetEnvioPrevistoEm   DateTime?
+  linkMeetEnviadoEm         DateTime?
   criadoEm                  DateTime                  @default(now())
   updatedAt                 DateTime                  @default(now()) @updatedAt
 
@@ -360,6 +365,7 @@ model Agendamento {
   @@index([alunoId])
   @@index([inicio])
   @@index([tipoSessaoId])
+  @@index([linkMeetEnvioPrevistoEm])
 }
 
 model Tarefa {

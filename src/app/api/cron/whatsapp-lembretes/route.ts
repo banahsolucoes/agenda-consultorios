@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { normalizarTelefoneE164 } from "@/lib/whatsapp/telefone";
 import { getProvider } from "@/lib/whatsapp/provider";
 import { componentesSP, criarDataSP, formatarDataCurtaSP, formatarHoraSP } from "@/lib/timezone";
-import { prepararTemplateMeet, primeiroNome, renderizarTemplateMensagem } from "@/lib/templatesMensagem";
+import { linkMeetAutoAtivo, montarTextoLinkMeetDia } from "@/lib/whatsapp/linkMeetAuto";
 
 const HORA_MS = 60 * 60 * 1000;
 const JANELA_24H_MS = 24 * HORA_MS;
@@ -121,7 +121,13 @@ async function enviarLembretes48h(agora: Date) {
 // aceita pela Meta dentro da janela de 24h da conversa — sem template
 // aprovado equivalente ao "confirmacao_agenda" pro link do Meet, quem está
 // fora da janela aparece em `falhas`, sem tentar contornar.
-async function enviarMensagensDoDia(agora: Date) {
+//
+// Link do Meet automático (§10.18, 2026-11-30): sessão cujo link já saiu pelo
+// canal do consultório depois do SIM (linkMeetEnviadoEm) é pulada sempre;
+// com WHATSAPP_LINK_MEET_AUTO_ATIVO ligada, também a que ainda tem envio
+// previsto (linkMeetEnvioPrevistoEm). Se o envio novo falhar, ele limpa o
+// previsto e esta rota volta a cobrir a sessão.
+async function enviarMensagensDoDia(agora: Date, env: Record<string, string | undefined> = process.env) {
   const c = componentesSP(agora);
   const inicioHoje = criarDataSP(c.ano, c.mes, c.dia, 0, 0, 0);
   const fimHoje = criarDataSP(c.ano, c.mes, c.dia, 23, 59, 59);
@@ -134,6 +140,8 @@ async function enviarMensagensDoDia(agora: Date) {
       inicio: { gte: inicioHoje, lte: fimHoje },
       status: { not: "CANCELADA" },
       linkMeet: { not: null },
+      linkMeetEnviadoEm: null,
+      ...(linkMeetAutoAtivo(env) ? { linkMeetEnvioPrevistoEm: null } : {}),
       paciente: { telefone: { not: null }, clinica: CLINICA_TEM_WHATSAPP_CONFIGURADO },
     },
     include: { paciente: { include: { clinica: true } }, tipoSessao: { select: { ehAtendimentoUnico: true } } },
@@ -197,21 +205,16 @@ async function enviarMensagensDoDia(agora: Date) {
     });
     if (jaEnviadaHoje) continue;
 
-    // candidatos já exclui reunião de mentorado estruturalmente (filtro
-    // `paciente: {...}`), mas numeroSessao/totalPacote são nullable no
-    // schema — mesma checagem defensiva de montarMensagemMeetCalendario,
-    // pra nunca imprimir "Sessão /" se algum dia isso deixar de valer.
-    const temPacote = agendamento.numeroSessao != null && agendamento.totalPacote != null;
-    const templateMeet = prepararTemplateMeet(clinica.templateMeet, {
-      temPacote,
+    // numeroSessao/totalPacote são nullable no schema: montarTextoLinkMeetDia
+    // tira a linha "Sessão {numero}/{total}" quando falta um dos dois. Mesmo
+    // texto do link automático do canal do consultório (§10.18).
+    const texto = montarTextoLinkMeetDia(clinica.templateMeet, {
+      nomePaciente: agendamento.paciente.nome,
+      inicio: agendamento.inicio,
+      linkMeet: agendamento.linkMeet ?? "",
+      numeroSessao: agendamento.numeroSessao,
+      totalPacote: agendamento.totalPacote,
       ehAtendimentoUnico: agendamento.tipoSessao?.ehAtendimentoUnico ?? false,
-    });
-    const texto = renderizarTemplateMensagem(templateMeet, {
-      nome: primeiroNome(agendamento.paciente.nome),
-      data: formatarDataCurtaSP(agendamento.inicio),
-      hora: formatarHoraSP(agendamento.inicio),
-      link: agendamento.linkMeet ?? "",
-      ...(temPacote ? { numero: String(agendamento.numeroSessao), total: String(agendamento.totalPacote) } : {}),
     });
 
     const resultado = await getProvider().enviarMensagemLivre(telefoneBruto, texto);

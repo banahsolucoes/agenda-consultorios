@@ -15,6 +15,8 @@ export interface CamposPerdaConfirmacao {
   confirmacaoDiaRespostaEm: null;
   confirmacaoDiaResposta: null;
   lembrete30EnviadoEm: null;
+  linkMeetEnvioPrevistoEm: null;
+  linkMeetEnviadoEm: null;
 }
 
 export function inicioMudou(inicioAntigo: Date, inicioNovo: Date): boolean {
@@ -33,5 +35,7 @@ export function camposAoMudarInicio(
     confirmacaoDiaRespostaEm: null,
     confirmacaoDiaResposta: null,
     lembrete30EnviadoEm: null,
+    linkMeetEnvioPrevistoEm: null,
+    linkMeetEnviadoEm: null,
   };
 }

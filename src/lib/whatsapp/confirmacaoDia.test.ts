@@ -4,6 +4,7 @@ import {
   TEXTO_VALIDADE_PACOTE,
   classificarRespostaDigitada,
   confirmacaoDiaAtiva,
+  decidirClassificacao,
   decidirRespostaConfirmacao,
   formatarDataConfirmacaoDia,
   formatarHoraConfirmacaoDia,
@@ -15,6 +16,7 @@ import {
   payloadsBotoesConfirmacaoDia,
   respostaPeloTextoDoBotao,
   textoModeloConfirmacaoDia,
+  textoCitaOutraDataOuHorario,
   textoReagendamentoPergunta,
 } from "./confirmacaoDia";
 
@@ -196,5 +198,66 @@ describe("decidirRespostaConfirmacao", () => {
     expect(decidirRespostaConfirmacao({ ...ag, status: "CANCELADA" }, "SIM", agora).acao).toBe("notificar");
     expect(decidirRespostaConfirmacao({ ...ag, arquivada: true }, "SIM", agora).acao).toBe("notificar");
     expect(decidirRespostaConfirmacao(ag, "SIM", new Date("2026-11-28T18:00:00Z")).acao).toBe("notificar");
+  });
+});
+
+describe("trava de data/horário depois da IA", () => {
+  const quarta1615 = new Date("2099-12-02T19:15:00Z"); // 02/12 (quarta) 16:15 em SP
+
+  it("mesma data e horário, em vários formatos → não é diferente", () => {
+    expect(textoCitaOutraDataOuHorario("Olá bom dia Tudo bem?? Pode ser sim dia 2 às 16:15", quarta1615)).toBe(false);
+    expect(textoCitaOutraDataOuHorario("confirmo 02/12 16h15", quarta1615)).toBe(false);
+    expect(textoCitaOutraDataOuHorario("quarta-feira tá ótimo, às 16", quarta1615)).toBe(false);
+    expect(textoCitaOutraDataOuHorario("confirmadíssimo, obrigada!", quarta1615)).toBe(false);
+  });
+
+  it("outro horário, dia, data ou dia da semana → diferente", () => {
+    expect(textoCitaOutraDataOuHorario("sim, mas pode ser às 17h?", quarta1615)).toBe(true);
+    expect(textoCitaOutraDataOuHorario("pode ser 16:30", quarta1615)).toBe(true);
+    expect(textoCitaOutraDataOuHorario("pode ser sim dia 3", quarta1615)).toBe(true);
+    expect(textoCitaOutraDataOuHorario("sim, 03/12", quarta1615)).toBe(true);
+    expect(textoCitaOutraDataOuHorario("pode ser na quinta", quarta1615)).toBe(true);
+    expect(textoCitaOutraDataOuHorario("sim às 15", quarta1615)).toBe(true);
+  });
+
+  it("palavras com 'h' depois de número não viram horário", () => {
+    expect(textoCitaOutraDataOuHorario("sim dia 2 hoje confirmo", quarta1615)).toBe(false);
+  });
+});
+
+describe("decidirClassificacao", () => {
+  const inicio = new Date("2099-12-02T19:15:00Z");
+
+  it("SIM/NÃO com confiança alta → responde", () => {
+    expect(decidirClassificacao({ intencao: "SIM", confianca: "alta" }, "Pode ser sim dia 2 às 16:15", inicio)).toEqual({
+      acao: "responder",
+      resposta: "SIM",
+    });
+    expect(decidirClassificacao({ intencao: "NAO", confianca: "alta" }, "posso trocar pra quinta?", inicio)).toEqual({
+      acao: "responder",
+      resposta: "NAO",
+    });
+  });
+
+  it("OUTRO, confiança baixa ou IA indisponível → equipe", () => {
+    expect(decidirClassificacao({ intencao: "OUTRO", confianca: "alta" }, "qual o endereço?", inicio).acao).toBe("notificar");
+    expect(decidirClassificacao({ intencao: "SIM", confianca: "baixa" }, "acho que sim", inicio).acao).toBe("notificar");
+    expect(decidirClassificacao(null, "sim", inicio)).toEqual({
+      acao: "notificar",
+      motivo: "resposta digitada não reconhecida (IA indisponível)",
+    });
+  });
+
+  it("SIM que cita outro horário → equipe (mesmo com confiança alta)", () => {
+    expect(decidirClassificacao({ intencao: "SIM", confianca: "alta" }, "sim, mas pode ser às 17h?", inicio)).toEqual({
+      acao: "notificar",
+      motivo: "resposta cita data ou horário diferente da sessão",
+    });
+  });
+
+  it("NÃO que cita outro dia continua NÃO (é o pedido de remarcar)", () => {
+    expect(decidirClassificacao({ intencao: "NAO", confianca: "alta" }, "não vou conseguir, posso trocar pra quinta?", inicio).acao).toBe(
+      "responder"
+    );
   });
 });

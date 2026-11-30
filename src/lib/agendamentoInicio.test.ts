@@ -4,13 +4,15 @@ import { camposAoMudarInicio, inicioMudou } from "./agendamentoInicio";
 describe("camposAoMudarInicio", () => {
   const antigo = new Date("2026-11-28T17:00:00.000Z");
 
-  it("início mudou → zera confirmação, confirmação do dia e aviso de 30 min", () => {
+  it("início mudou → zera confirmação, confirmação do dia, aviso de 30 min e link do Meet automático", () => {
     expect(camposAoMudarInicio(antigo, new Date("2026-11-28T18:00:00.000Z"))).toEqual({
       confirmada: false,
       confirmacaoDiaEnviadaEm: null,
       confirmacaoDiaRespostaEm: null,
       confirmacaoDiaResposta: null,
       lembrete30EnviadoEm: null,
+      linkMeetEnvioPrevistoEm: null,
+      linkMeetEnviadoEm: null,
     });
   });
 

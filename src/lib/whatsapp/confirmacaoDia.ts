@@ -13,11 +13,13 @@ export const TIPO_MENSAGEM_CONFIRMACAO_DIA = "confirmacao_sessao_dia"; // o mode
 export const TIPO_MENSAGEM_CONFIRMACAO_DIA_SIM = "confirmacao_dia_sim"; // as 3 mensagens do SIM
 export const TIPO_MENSAGEM_REAGENDAMENTO_PERGUNTA = "reagendamento_pergunta"; // 1ª fala depois do NÃO
 export const TIPO_MENSAGEM_REAGENDAMENTO_FINAL = "reagendamento_final"; // 2ª fala, antes do humano
+export const TIPO_MENSAGEM_LINK_MEET_DIA = "link_meet_dia"; // link do Meet automático depois do SIM
 export const TIPOS_MENSAGEM_CONFIRMACAO_DIA = [
   TIPO_MENSAGEM_CONFIRMACAO_DIA,
   TIPO_MENSAGEM_CONFIRMACAO_DIA_SIM,
   TIPO_MENSAGEM_REAGENDAMENTO_PERGUNTA,
   TIPO_MENSAGEM_REAGENDAMENTO_FINAL,
+  TIPO_MENSAGEM_LINK_MEET_DIA,
 ] as const;
 
 // ConversaWhatsapp.estado depois de um NÃO: a próxima mensagem da pessoa é a
@@ -251,4 +253,69 @@ export function decidirRespostaConfirmacao(
     return { acao: "notificar", motivo: "a sessão já começou ou já passou" };
   }
   return resposta === "SIM" ? { acao: "confirmar" } : { acao: "reagendar" };
+}
+
+// ---------------------------------------------------------------------------
+// Resposta digitada interpretada pela IA (classificarRespostaConfirmacao.ts)
+
+export type DecisaoClassificacao =
+  | { acao: "responder"; resposta: RespostaConfirmacao }
+  | { acao: "notificar"; motivo: string };
+
+const DIAS_SEMANA = ["domingo", "segunda", "terca", "quarta", "quinta", "sexta", "sabado"];
+
+// Trava determinística depois da IA: o texto cita data, dia da semana ou
+// horário diferente da sessão? Comparação no calendário de SP. Na dúvida,
+// "diferente" (o caso vai para a equipe, nunca confirma errado).
+export function textoCitaOutraDataOuHorario(texto: string, inicio: Date): boolean {
+  const c = componentesSP(inicio);
+  const diaSemana = DIAS_SEMANA[new Date(Date.UTC(c.ano, c.mes - 1, c.dia)).getUTCDay()];
+  const t = texto
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase();
+
+  // dd/mm
+  for (const m of t.matchAll(/\b(\d{1,2})\/(\d{1,2})\b/g)) {
+    if (Number(m[1]) !== c.dia || Number(m[2]) !== c.mes) return true;
+  }
+  // "dia 2"
+  for (const m of t.matchAll(/\bdia (\d{1,2})\b/g)) {
+    if (Number(m[1]) !== c.dia) return true;
+  }
+  // Dia da semana por extenso ("quinta", "quinta-feira", "sábado").
+  for (const m of t.matchAll(/\b(domingo|segunda|terca|quarta|quinta|sexta|sabado)\b/g)) {
+    if (m[1] !== diaSemana) return true;
+  }
+  // "16:15", "16h15", "17h", "17 h": hora e minuto exatos.
+  for (const m of t.matchAll(/\b(\d{1,2})\s?(?::|h(?![a-z]))\s?(\d{2})?(?!\d)/g)) {
+    const hora = Number(m[1]);
+    const minuto = m[2] ? Number(m[2]) : 0;
+    if (hora > 23 || minuto > 59) continue;
+    if (hora !== c.hora || minuto !== c.minuto) return true;
+  }
+  // "às 16" (sem h nem minutos): só a hora precisa bater.
+  for (const m of t.matchAll(/\bas (\d{1,2})(?![\d:h])/g)) {
+    const hora = Number(m[1]);
+    if (hora <= 23 && hora !== c.hora) return true;
+  }
+  return false;
+}
+
+// Saída da IA → o que fazer. Só SIM/NÃO com confiança alta seguem o fluxo
+// dos botões; SIM que cita outra data/horário vai para a equipe.
+export function decidirClassificacao(
+  saida: { intencao: "SIM" | "NAO" | "OUTRO"; confianca: "alta" | "baixa" } | null,
+  texto: string,
+  inicio: Date
+): DecisaoClassificacao {
+  if (!saida) return { acao: "notificar", motivo: "resposta digitada não reconhecida (IA indisponível)" };
+  if (saida.intencao === "OUTRO") return { acao: "notificar", motivo: "resposta digitada não reconhecida (IA: outro assunto)" };
+  if (saida.confianca !== "alta") {
+    return { acao: "notificar", motivo: `resposta digitada não reconhecida (IA: ${saida.intencao === "SIM" ? "SIM" : "NÃO"} com confiança baixa)` };
+  }
+  if (saida.intencao === "SIM" && textoCitaOutraDataOuHorario(texto, inicio)) {
+    return { acao: "notificar", motivo: "resposta cita data ou horário diferente da sessão" };
+  }
+  return { acao: "responder", resposta: saida.intencao };
 }

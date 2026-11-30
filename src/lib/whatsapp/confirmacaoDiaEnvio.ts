@@ -10,6 +10,8 @@ import { enviarNotificacaoHumano } from "@/lib/ia/responderWhatsapp";
 import { consultarHumanoRecente } from "@/lib/ia/responderLead";
 import { ESPERA_RAJADA_MS, ESTADO_AGUARDANDO_HUMANO, motivoBloqueioCanalLead } from "@/lib/ia/leadRegras";
 import { resumirPreferenciaReagendamento } from "@/lib/ia/resumirPreferencia";
+import { classificarRespostaConfirmacao } from "@/lib/ia/classificarRespostaConfirmacao";
+import { agendarLinkMeetAposSim } from "@/lib/whatsapp/linkMeetAutoEnvio";
 import {
   ESTADO_REAGENDAMENTO,
   TEMPLATE_CONFIRMACAO_DIA,
@@ -20,6 +22,7 @@ import {
   TIPO_MENSAGEM_REAGENDAMENTO_PERGUNTA,
   classificarRespostaDigitada,
   confirmacaoDiaAtiva,
+  decidirClassificacao,
   decidirRespostaConfirmacao,
   formatarDataConfirmacaoDia,
   formatarHoraConfirmacaoDia,
@@ -367,7 +370,9 @@ export async function planejarRespostaConfirmacaoDia(ctx: ContextoRespostaConfir
     select: {
       id: true,
       agendamentoId: true,
-      agendamento: { select: { inicio: true, confirmacaoDiaEnviadaEm: true, confirmacaoDiaResposta: true } },
+      agendamento: {
+        select: { inicio: true, status: true, arquivada: true, confirmacaoDiaEnviadaEm: true, confirmacaoDiaResposta: true },
+      },
     },
   });
   const ag = modelo?.agendamento;
@@ -388,10 +393,81 @@ export async function planejarRespostaConfirmacaoDia(ctx: ContextoRespostaConfir
       notificarSemResponder({ ...base, agendamentoId, motivo: "o horário da sessão mudou depois do envio da confirmação", textoRecebido, resposta });
   }
   const modeloAtual = await ehModeloAtual(agendamentoId, modelo.id);
-  if (!resposta) {
+  if (resposta) {
+    return () => tratarRespostaConfirmacao({ ...base, agendamentoId, resposta, modeloAtual, textoRecebido });
+  }
+  if (!modeloAtual || ag.status !== "AGENDADA" || ag.arquivada || textos.length === 0 || !ultima) {
     return () => notificarSemResponder({ ...base, agendamentoId, motivo: "resposta digitada não reconhecida", textoRecebido });
   }
-  return () => tratarRespostaConfirmacao({ ...base, agendamentoId, resposta, modeloAtual, textoRecebido });
+  // Fora da lista fechada, com confirmação pendente: a IA interpreta.
+  return () => interpretarRespostaDigitada({ ...base, agendamentoId, mensagemModeloId: modelo.id, mensagemId: ultima.id });
+}
+
+// Resposta digitada fora da lista fechada (ARCHITECTURE.md §10.18): espera a
+// rajada, junta as mensagens desde o modelo e pergunta à IA. Só SIM/NÃO com
+// confiança alta (e SIM sem outra data/horário) seguem o fluxo dos botões; o
+// resto vai para a equipe, como antes.
+export async function interpretarRespostaDigitada(p: {
+  clinicaId: string;
+  conversa: { id: string; estado: string; telefone: string };
+  canal: Extract<CanalWhatsAppResolvido, { tipo: "LEAD" }>;
+  agendamentoId: string;
+  mensagemModeloId: string;
+  mensagemId: string;
+}): Promise<void> {
+  try {
+    await esperar(ESPERA_RAJADA_MS);
+    const ultimaEntrada = await prisma.mensagemWhatsapp.findFirst({
+      where: { conversaId: p.conversa.id, direcao: "entrada" },
+      orderBy: [{ criadoEm: "desc" }, { id: "desc" }],
+      select: { id: true },
+    });
+    if (ultimaEntrada?.id !== p.mensagemId) return; // a próxima mensagem da rajada cuida
+
+    const ag = await carregarSessao(p.agendamentoId, p.clinicaId);
+    if (!ag || ag.confirmacaoDiaResposta) return; // já respondida (ex.: botão durante a espera)
+    const modelo = await prisma.mensagemWhatsapp.findUnique({
+      where: { id: p.mensagemModeloId },
+      select: { texto: true, criadoEm: true },
+    });
+    const entradas = await prisma.mensagemWhatsapp.findMany({
+      where: { conversaId: p.conversa.id, direcao: "entrada", ...(modelo ? { criadoEm: { gt: modelo.criadoEm } } : {}) },
+      orderBy: [{ criadoEm: "asc" }, { id: "asc" }],
+      select: { texto: true },
+    });
+    const textos = entradas.map((e) => e.texto.trim()).filter(Boolean);
+    const juntos = textos.join("\n");
+    const textoRecebido = juntos || "(mensagem sem texto)";
+
+    if (iaGeralDesligada()) {
+      await notificarSemResponder({ ...p, motivo: "resposta digitada não reconhecida (IA desligada)", textoRecebido });
+      return;
+    }
+    const saida = await classificarRespostaConfirmacao({
+      textoModelo: modelo?.texto ?? "",
+      data: formatarDataConfirmacaoDia(ag.inicio),
+      hora: formatarHoraConfirmacaoDia(ag.inicio),
+      mensagens: textos,
+    });
+    const decisao = decidirClassificacao(saida, juntos, ag.inicio);
+    console.log("[confirmação do dia] resposta digitada interpretada", {
+      conversaId: p.conversa.id,
+      agendamentoId: ag.id,
+      saida,
+      acao: decisao.acao,
+    });
+    if (decisao.acao === "notificar") {
+      await notificarSemResponder({ ...p, motivo: decisao.motivo, textoRecebido });
+      return;
+    }
+    const modeloAtual = await ehModeloAtual(p.agendamentoId, p.mensagemModeloId);
+    await tratarRespostaConfirmacao({ ...p, resposta: decisao.resposta, modeloAtual, textoRecebido });
+  } catch (erro) {
+    console.error("[confirmação do dia] falha ao interpretar resposta digitada", {
+      conversaId: p.conversa.id,
+      erro: mensagemDeErro(erro),
+    });
+  }
 }
 
 async function carregarSessao(agendamentoId: string, clinicaId: string) {
@@ -538,7 +614,10 @@ async function responderSim(
   }
   const data = formatarDataConfirmacaoDia(ag.inicio);
   const hora = formatarHoraConfirmacaoDia(ag.inicio);
-  await enviarTextos(p, mensagensRespostaSim(data, hora), TIPO_MENSAGEM_CONFIRMACAO_DIA_SIM, ag.id);
+  const enviou = await enviarTextos(p, mensagensRespostaSim(data, hora), TIPO_MENSAGEM_CONFIRMACAO_DIA_SIM, ag.id);
+  // Link do Meet automático (sessão online com link, trava ligada): agenda
+  // para 08:00 / janela − 1h, ou envia já. Nunca lança.
+  if (enviou) await agendarLinkMeetAposSim({ agendamentoId: ag.id, conversaId: p.conversa.id });
 }
 
 function iaGeralDesligada(env: Record<string, string | undefined> = process.env): boolean {
