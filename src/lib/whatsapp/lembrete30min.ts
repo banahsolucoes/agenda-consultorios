@@ -1,4 +1,5 @@
 import { normalizarTelefoneE164 } from "@/lib/whatsapp/telefone";
+import { chaveTelefoneFunil } from "@/lib/funil";
 import { ehNumeroTesteLead } from "@/lib/whatsapp/canal";
 
 // Aviso de 30 minutos antes da sessão, pelo número do consultório
@@ -156,18 +157,19 @@ export function destinatarioPermitidoLembrete30min(
   return !somenteTeste || ehNumeroTesteLead(telefone, numerosTeste);
 }
 
-// Maior janelaAbertaAte entre conversas cujo telefone, normalizado, bate com
-// o do paciente (o telefone da conversa vem da Meta; o do paciente, do
-// cadastro).
+// Maior janelaAbertaAte entre conversas cujo telefone bate com o do paciente
+// pela chave do Funil (o telefone da conversa vem da Meta; o do paciente, do
+// cadastro). A chave ignora o 9º dígito do celular BR: o wa_id da Meta às
+// vezes vem sem ele.
 export function janelaDoTelefone(
   telefonePaciente: string,
   conversas: { telefone: string; janelaAbertaAte: Date | null }[]
 ): Date | null {
-  const alvo = normalizarTelefoneE164(telefonePaciente);
+  const alvo = chaveTelefoneFunil(telefonePaciente);
   if (!alvo) return null;
   let maior: Date | null = null;
   for (const c of conversas) {
-    if (!c.janelaAbertaAte || normalizarTelefoneE164(c.telefone) !== alvo) continue;
+    if (!c.janelaAbertaAte || chaveTelefoneFunil(c.telefone) !== alvo) continue;
     if (!maior || c.janelaAbertaAte.getTime() > maior.getTime()) maior = c.janelaAbertaAte;
   }
   return maior;

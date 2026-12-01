@@ -4,7 +4,7 @@ import { enviarMensagemLivre } from "@/lib/whatsapp/enviarMensagem";
 import { PHONE_NUMBER_ID_CONSULTORIO, modalidadeSessao } from "@/lib/whatsapp/lembrete30min";
 import { enviarNotificacaoHumano } from "@/lib/ia/responderWhatsapp";
 import {
-  TIPO_MENSAGEM_CONFIRMACAO_DIA,
+  TIPOS_PEDIDO_CONFIRMACAO,
   TIPO_MENSAGEM_LINK_MEET_DIA,
   formatarDataConfirmacaoDia,
   formatarHoraConfirmacaoDia,
@@ -51,10 +51,11 @@ async function carregarSessaoLink(agendamentoId: string) {
   return prisma.agendamento.findUnique({ where: { id: agendamentoId }, select: selecaoSessao });
 }
 
-// Conversa da confirmação: a do último modelo enviado para a sessão.
+// Conversa da confirmação: a do último pedido (modelo do lote ou mensagem
+// individual) enviado para a sessão.
 async function conversaDaConfirmacao(agendamentoId: string) {
   const modelo = await prisma.mensagemWhatsapp.findFirst({
-    where: { agendamentoId, tipo: TIPO_MENSAGEM_CONFIRMACAO_DIA },
+    where: { agendamentoId, tipo: { in: TIPOS_PEDIDO_CONFIRMACAO } },
     orderBy: [{ criadoEm: "desc" }, { id: "desc" }],
     select: { conversa: { select: { id: true, telefone: true, janelaAbertaAte: true, canalWhatsAppId: true } } },
   });

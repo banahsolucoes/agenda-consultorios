@@ -115,11 +115,14 @@ export async function enviarTemplateCorpo(
 // da Meta: corpo até 1024 caracteres, título do botão até 20, ids únicos.
 // Quem chama já deve mandar os botões normalizados (ver ia/leadRegras.ts).
 // Mesma regra de janela de 24h do texto livre. Não persiste nada.
+// `ids` (opcional): id de cada botão, devolvido em interactive.button_reply.id
+// quando a pessoa clica (ex.: CONFDIA:SIM:<id>); sem ele, btn_1, btn_2…
 export async function enviarBotoes(
   telefoneBruto: string,
   texto: string,
   botoes: string[],
-  canal?: CanalWhatsAppResolvido
+  canal?: CanalWhatsAppResolvido,
+  ids?: string[]
 ): Promise<EnviarMensagemLivreResultado> {
   return postarMensagem(
     "enviarBotoes",
@@ -132,7 +135,7 @@ export async function enviarBotoes(
         action: {
           buttons: botoes.map((titulo, i) => ({
             type: "reply",
-            reply: { id: `btn_${i + 1}`, title: titulo },
+            reply: { id: ids?.[i] ?? `btn_${i + 1}`, title: titulo },
           })),
         },
       },

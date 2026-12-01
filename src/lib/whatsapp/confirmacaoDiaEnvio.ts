@@ -20,6 +20,7 @@ import {
   TIPO_MENSAGEM_CONFIRMACAO_DIA_SIM,
   TIPO_MENSAGEM_REAGENDAMENTO_FINAL,
   TIPO_MENSAGEM_REAGENDAMENTO_PERGUNTA,
+  TIPOS_PEDIDO_CONFIRMACAO,
   classificarRespostaDigitada,
   confirmacaoDiaAtiva,
   decidirClassificacao,
@@ -310,12 +311,13 @@ export interface ContextoRespostaConfirmacao {
 
 type Tarefa = () => Promise<void>;
 
-// O modelo respondido é o último enviado para a sessão? (false = modelo de
-// antes de uma mudança de horário, já substituído por um novo envio).
+// O pedido de confirmação respondido (modelo do lote ou mensagem individual)
+// é o último enviado para a sessão? (false = pedido de antes de uma mudança
+// de horário ou de um reenvio, já substituído por um novo envio).
 async function ehModeloAtual(agendamentoId: string, mensagemModeloId: string | null): Promise<boolean> {
   if (!mensagemModeloId) return true;
   const ultimo = await prisma.mensagemWhatsapp.findFirst({
-    where: { agendamentoId, tipo: TIPO_MENSAGEM_CONFIRMACAO_DIA },
+    where: { agendamentoId, tipo: { in: TIPOS_PEDIDO_CONFIRMACAO } },
     orderBy: [{ criadoEm: "desc" }, { id: "desc" }],
     select: { id: true },
   });
@@ -341,7 +343,7 @@ export async function planejarRespostaConfirmacaoDia(ctx: ContextoRespostaConfir
         })
       : null;
     const doContexto =
-      modeloRespondido?.tipo === TIPO_MENSAGEM_CONFIRMACAO_DIA && modeloRespondido.agendamentoId
+      modeloRespondido && TIPOS_PEDIDO_CONFIRMACAO.includes(modeloRespondido.tipo ?? "") && modeloRespondido.agendamentoId
         ? modeloRespondido.agendamentoId
         : null;
     const agendamentoId = doPayload?.agendamentoId ?? doContexto;
@@ -365,7 +367,7 @@ export async function planejarRespostaConfirmacaoDia(ctx: ContextoRespostaConfir
 
   // 3) Resposta digitada a uma confirmação pendente desta conversa.
   const modelo = await prisma.mensagemWhatsapp.findFirst({
-    where: { conversaId: ctx.conversa.id, tipo: TIPO_MENSAGEM_CONFIRMACAO_DIA, agendamentoId: { not: null } },
+    where: { conversaId: ctx.conversa.id, tipo: { in: TIPOS_PEDIDO_CONFIRMACAO }, agendamentoId: { not: null } },
     orderBy: [{ criadoEm: "desc" }, { id: "desc" }],
     select: {
       id: true,

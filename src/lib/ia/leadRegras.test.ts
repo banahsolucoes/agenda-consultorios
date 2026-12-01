@@ -365,7 +365,13 @@ describe("canal do consultório (Coexistência)", () => {
     const agora = new Date("2026-11-24T12:00:00Z");
     const horasAtras = (h: number) => new Date(agora.getTime() - h * 60 * 60 * 1000);
 
-    it.each(["confirmacao_sessao_dia", "confirmacao_dia_sim", "reagendamento_pergunta", "reagendamento_final"])(
+    it.each([
+      "confirmacao_sessao_dia",
+      "confirmacao_sessao_individual",
+      "confirmacao_dia_sim",
+      "reagendamento_pergunta",
+      "reagendamento_final",
+    ])(
       "mensagem automática da confirmação do dia (%s) não conta como humano",
       (tipo) => {
         expect(

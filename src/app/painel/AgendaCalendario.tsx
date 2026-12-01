@@ -24,6 +24,7 @@ import {
 } from "@/lib/templatesMensagem";
 import DatePickerSP from "./DatePickerSP";
 import ConfirmacaoDiaModal from "./ConfirmacaoDiaModal";
+import ConfirmacaoIndividualModal from "./ConfirmacaoIndividualModal";
 import FeriasColetivasModal from "./FeriasColetivasModal";
 import AnamneseModal from "./AnamneseModal";
 import EmpurrarModal from "@/components/EmpurrarModal";
@@ -72,6 +73,9 @@ interface SessaoAgenda {
   linkMeet: string | null;
   motivoCancelamento: string | null;
   confirmada: boolean;
+  // Confirmação pelo WhatsApp do consultório (§10.18), lote ou individual.
+  confirmacaoDiaEnviadaEm?: string | null;
+  confirmacaoDiaResposta?: string | null;
   // Frequência do pacote (GET /api/agenda) — null em reunião de mentorado.
   pacote?: { frequenciaSemanal: number } | null;
 }
@@ -300,6 +304,7 @@ export default function AgendaCalendario({
   const [clinica, setClinica] = useState<ClinicaAgenda | null>(null);
   const [tiposSessao, setTiposSessao] = useState<TipoSessaoOpcao[]>([]);
   const [aviso, setAviso] = useState("");
+  const [avisoOk, setAvisoOk] = useState(false);
   const [sessaoDetalhe, setSessaoDetalhe] = useState<SessaoAgenda | null>(null);
   const [anamnesePacienteId, setAnamnesePacienteId] = useState<string | null>(null);
   // Paciente-alvo do botão "Empurrar" do card — EmpurrarModal (componente
@@ -314,6 +319,8 @@ export default function AgendaCalendario({
   const { enviarComCadencia, modalForcarCadencia } = useForcarCadencia();
   const [modalNovo, setModalNovo] = useState(false);
   const [modalConfirmacaoDia, setModalConfirmacaoDia] = useState(false);
+  // Sessão do popup do 1º botão do cartão (confirmação individual).
+  const [confirmacaoIndividual, setConfirmacaoIndividual] = useState<SessaoAgenda | null>(null);
   const [modalFerias, setModalFerias] = useState(false);
   // Alvo de um drag que tem irmã futura elegível — aguarda a escolha do
   // usuário no EscopoMoveModal antes de mover qualquer coisa (nem local, nem
@@ -488,8 +495,9 @@ export default function AgendaCalendario({
   // dias exibidos (ex.: visão seg-sex não mostra a linha no fim de semana).
   const semanaTemHoje = useMemo(() => dias.some((dia) => mesmoDia(dia, new Date())), [dias]);
 
-  function mostrarAviso(msg: string) {
+  function mostrarAviso(msg: string, ok = false) {
     setAviso(msg);
+    setAvisoOk(ok);
     if (avisoTimeout.current) clearTimeout(avisoTimeout.current);
     avisoTimeout.current = setTimeout(() => setAviso(""), 4000);
   }
@@ -750,7 +758,13 @@ export default function AgendaCalendario({
         </div>
       </div>
 
-      {aviso && <p className="shrink-0 rounded-lg bg-red/10 px-3 py-2 text-sm text-red">{aviso}</p>}
+      {aviso && (
+        <p
+          className={`shrink-0 rounded-lg px-3 py-2 text-sm ${avisoOk ? "bg-green/10 text-green" : "bg-red/10 text-red"}`}
+        >
+          {aviso}
+        </p>
+      )}
 
       {carregando && sessoes.length === 0 ? (
         <p className="text-sm text-muted">Carregando agenda...</p>
@@ -812,6 +826,7 @@ export default function AgendaCalendario({
                       horarios={horarios}
                       onRedimensionar={redimensionarSessao}
                       onAviso={mostrarAviso}
+                      onConfirmarIndividual={setConfirmacaoIndividual}
                     />
                   ))}
                 </div>
@@ -913,6 +928,22 @@ export default function AgendaCalendario({
         />
       )}
 
+      {confirmacaoIndividual && (
+        <ConfirmacaoIndividualModal
+          agendamentoId={confirmacaoIndividual.id}
+          podeCopiar={Boolean(clinica)}
+          onCopiar={() =>
+            clinica ? copiarParaClipboard(montarMensagemConfirmacao(confirmacaoIndividual, clinica)) : Promise.resolve(false)
+          }
+          onFechar={() => setConfirmacaoIndividual(null)}
+          onResultado={(mensagem, tipo) => {
+            setConfirmacaoIndividual(null);
+            mostrarAviso(mensagem, tipo !== "erro");
+            if (tipo === "enviado") carregarSessoes();
+          }}
+        />
+      )}
+
       {modalFerias && (
         <FeriasColetivasModal
           mentoriaAtivada={clinica?.mentoriaAtivada ?? false}
@@ -974,6 +1005,7 @@ function DiaColuna({
   horarios,
   onRedimensionar,
   onAviso,
+  onConfirmarIndividual,
 }: {
   index: number;
   dia: Date;
@@ -989,6 +1021,7 @@ function DiaColuna({
   horarios: HorarioTrabalho[];
   onRedimensionar: (sessao: SessaoAgenda, novaDuracaoMin: number) => void;
   onAviso: (msg: string) => void;
+  onConfirmarIndividual: (s: SessaoAgenda) => void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: `dia-${index}` });
   const hoje = mesmoDia(dia, new Date());
@@ -1045,6 +1078,7 @@ function DiaColuna({
             horarios={horarios}
             onRedimensionar={onRedimensionar}
             onAviso={onAviso}
+            onConfirmarIndividual={onConfirmarIndividual}
           />
         ))}
       </div>
@@ -1063,6 +1097,7 @@ function BlocoSessao({
   horarios,
   onRedimensionar,
   onAviso,
+  onConfirmarIndividual,
 }: {
   sessao: SessaoAgenda;
   janela: { inicioMin: number; fimMin: number };
@@ -1074,6 +1109,7 @@ function BlocoSessao({
   horarios: HorarioTrabalho[];
   onRedimensionar: (sessao: SessaoAgenda, novaDuracaoMin: number) => void;
   onAviso: (msg: string) => void;
+  onConfirmarIndividual: (s: SessaoAgenda) => void;
 }) {
   const travada = STATUS_TRAVADOS.includes(sessao.status);
   const [previewDuracaoMin, setPreviewDuracaoMin] = useState<number | null>(null);
@@ -1129,10 +1165,12 @@ function BlocoSessao({
     copiadoTimeout.current = setTimeout(() => setCopiado(null), 1500);
   }
 
-  async function handleCopiarConfirmacao(e: React.SyntheticEvent) {
+  // Confirmação enviada pelo WhatsApp (lote ou individual) e sem resposta.
+  const aguardandoResposta = Boolean(sessao.confirmacaoDiaEnviadaEm && !sessao.confirmacaoDiaResposta && !sessao.confirmada);
+
+  function handleConfirmacaoIndividual(e: React.SyntheticEvent) {
     e.stopPropagation();
-    if (!clinica) return;
-    if (await copiarParaClipboard(montarMensagemConfirmacao(sessao, clinica))) mostrarCopiado("conf");
+    onConfirmarIndividual(sessao);
   }
 
   async function handleCopiarMeet(e: React.SyntheticEvent) {
@@ -1238,12 +1276,15 @@ function BlocoSessao({
         <button
           type="button"
           onPointerDown={(e) => e.stopPropagation()}
-          onClick={handleCopiarConfirmacao}
-          title="Copiar mensagem de confirmação"
-          aria-label="Copiar mensagem de confirmação"
-          className="rounded-full bg-white/25 p-1 shadow-sm backdrop-blur-[1px] hover:bg-white/40"
+          onClick={handleConfirmacaoIndividual}
+          title={aguardandoResposta ? "Confirmação enviada, aguardando resposta" : "Confirmação pelo WhatsApp"}
+          aria-label={aguardandoResposta ? "Confirmação enviada, aguardando resposta" : "Confirmação pelo WhatsApp"}
+          className="relative rounded-full bg-white/25 p-1 shadow-sm backdrop-blur-[1px] hover:bg-white/40"
         >
           <IconCopiar className="h-3 w-3" />
+          {aguardandoResposta && (
+            <span className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-white ring-1 ring-black/30" />
+          )}
         </button>
         <button
           type="button"

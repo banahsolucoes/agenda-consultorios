@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  LIMITE_TITULO_BOTAO,
+  TEXTO_JANELA_FECHADA,
+  TITULOS_BOTOES_CONFIRMACAO_INDIVIDUAL,
+  TIPOS_PEDIDO_CONFIRMACAO,
   TEXTO_POLITICA_ATENDIMENTO,
+  estadoConfirmacaoIndividual,
+  perguntaPopupConfirmacaoIndividual,
+  textoConfirmacaoIndividual,
+  traduzirErroEnvioIndividual,
   TEXTO_VALIDADE_PACOTE,
   classificarRespostaDigitada,
   confirmacaoDiaAtiva,
@@ -259,5 +267,78 @@ describe("decidirClassificacao", () => {
     expect(decidirClassificacao({ intencao: "NAO", confianca: "alta" }, "não vou conseguir, posso trocar pra quinta?", inicio).acao).toBe(
       "responder"
     );
+  });
+});
+
+describe("confirmação individual (1º botão do cartão)", () => {
+  const inicio = new Date("2099-11-27T17:30:00Z"); // sexta 27/11 14h30 em SP
+  const agora = new Date("2099-11-26T15:00:00Z");
+  const base = {
+    status: "AGENDADA",
+    confirmada: false,
+    arquivada: false,
+    pacienteId: "p1" as string | null,
+    telefonePaciente: "(11) 98765-4321",
+    inicio,
+    confirmacaoDiaEnviadaEm: null as Date | null,
+    confirmacaoDiaResposta: null as string | null,
+    ativa: true,
+    erroCanal: null as string | null,
+    agora,
+  };
+  const com = (m: Partial<typeof base>) => estadoConfirmacaoIndividual({ ...base, ...m });
+
+  it("texto com primeiro nome, data (dia da semana) e hora no formato 14h30", () => {
+    expect(textoConfirmacaoIndividual("Ana", formatarDataConfirmacaoDia(inicio), formatarHoraConfirmacaoDia(inicio))).toBe(
+      "Oiê, Ana! 🌸\nPara deixarmos tudo certinho, podemos confirmar a sua sessão com a Dra. Pâmela Rachid no dia *27/11 (sexta-feira)*, às *14h30*? 🗓"
+    );
+    expect(textoConfirmacaoIndividual("Ana", "x", formatarHoraConfirmacaoDia(new Date("2099-12-01T18:00:00Z")))).toContain("às *15h*?");
+  });
+
+  it("botões: títulos dentro do limite da Meta e ids iguais aos payloads do modelo", () => {
+    expect(TITULOS_BOTOES_CONFIRMACAO_INDIVIDUAL).toEqual(["SIM, confirmo", "Preciso remarcar"]);
+    for (const t of TITULOS_BOTOES_CONFIRMACAO_INDIVIDUAL) expect(t.length).toBeLessThanOrEqual(LIMITE_TITULO_BOTAO);
+    expect("NÃO, preciso remarcar".length).toBeGreaterThan(LIMITE_TITULO_BOTAO);
+    expect(payloadsBotoesConfirmacaoDia("ag1")).toEqual(["CONFDIA:SIM:ag1", "CONFDIA:NAO:ag1"]);
+    expect(lerPayloadConfirmacaoDia("CONFDIA:NAO:ag1")).toEqual({ resposta: "NAO", agendamentoId: "ag1" });
+    // Título do botão NÃO digitado também é NÃO (lista fechada).
+    expect(classificarRespostaDigitada("Preciso remarcar")).toBe("NAO");
+    expect(TIPOS_PEDIDO_CONFIRMACAO).toEqual(["confirmacao_sessao_dia", "confirmacao_sessao_individual"]);
+  });
+
+  it("pergunta do popup", () => {
+    expect(perguntaPopupConfirmacaoIndividual("Ana Souza", inicio)).toBe(
+      "Enviar confirmação pelo WhatsApp do consultório para Ana Souza — sexta-feira 27/11 às 14:30?"
+    );
+  });
+
+  it("elegibilidade", () => {
+    expect(com({})).toEqual({ estado: "elegivel" });
+    expect(com({ confirmada: true })).toEqual({ estado: "confirmada" });
+    expect(com({ confirmacaoDiaResposta: "SIM" })).toEqual({ estado: "confirmada" });
+    expect(com({ pacienteId: null })).toEqual({ estado: "inelegivel", motivo: "mentoria (sem paciente)" });
+    expect(com({ status: "CANCELADA" })).toEqual({ estado: "inelegivel", motivo: "sessão cancelada" });
+    expect(com({ status: "REAGENDADA" })).toEqual({ estado: "inelegivel", motivo: "sessão com status REAGENDADA" });
+    expect(com({ arquivada: true })).toEqual({ estado: "inelegivel", motivo: "sessão arquivada" });
+    expect(com({ agora: inicio })).toEqual({ estado: "inelegivel", motivo: "a sessão já começou" });
+    expect(com({ telefonePaciente: " " })).toEqual({ estado: "inelegivel", motivo: "paciente sem telefone" });
+    expect(com({ telefonePaciente: "123" })).toEqual({ estado: "inelegivel", motivo: "telefone do paciente inválido" });
+    expect(com({ ativa: false })).toEqual({ estado: "inelegivel", motivo: "envio desligado (WHATSAPP_CONFIRMACAO_DIA_ATIVA)" });
+    expect(com({ erroCanal: "canal do consultório inativo" })).toEqual({ estado: "inelegivel", motivo: "canal do consultório inativo" });
+    expect(com({ confirmacaoDiaResposta: "NAO", confirmacaoDiaEnviadaEm: agora })).toEqual({
+      estado: "inelegivel",
+      motivo: "o paciente já respondeu NÃO à confirmação",
+    });
+  });
+
+  it("já enviada (lote ou individual) e sem resposta → aguardando, com a data do envio", () => {
+    const enviadaEm = new Date("2099-11-26T12:00:00Z");
+    expect(com({ confirmacaoDiaEnviadaEm: enviadaEm })).toEqual({ estado: "aguardando", enviadaEm });
+  });
+
+  it("erros da Meta traduzidos", () => {
+    expect(traduzirErroEnvioIndividual("Re-engagement message")).toBe(TEXTO_JANELA_FECHADA);
+    expect(traduzirErroEnvioIndividual("(#131026) Message undeliverable")).toContain("não ter WhatsApp");
+    expect(traduzirErroEnvioIndividual("Invalid parameter")).toBe("Falha no envio pelo WhatsApp: Invalid parameter.");
   });
 });

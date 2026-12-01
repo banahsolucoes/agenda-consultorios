@@ -127,6 +127,12 @@ describe("janela de 24h aberta x fechada", () => {
     expect(janelaDoTelefone("(11) 99394-4786", conversas)).toEqual(minutos(90));
     expect(janelaDoTelefone("11988887777", conversas)).toBeNull();
   });
+
+  it("janela do telefone: wa_id sem o 9º dígito casa com o cadastro (chave do Funil)", () => {
+    const conversas = [{ telefone: "551193944786", janelaAbertaAte: minutos(60) }];
+    expect(janelaDoTelefone("(11) 99394-4786", conversas)).toEqual(minutos(60));
+    expect(janelaDoTelefone("(11) 98394-4786", conversas)).toBeNull();
+  });
 });
 
 describe("travas", () => {

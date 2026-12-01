@@ -14,8 +14,15 @@ export const TIPO_MENSAGEM_CONFIRMACAO_DIA_SIM = "confirmacao_dia_sim"; // as 3 
 export const TIPO_MENSAGEM_REAGENDAMENTO_PERGUNTA = "reagendamento_pergunta"; // 1ª fala depois do NÃO
 export const TIPO_MENSAGEM_REAGENDAMENTO_FINAL = "reagendamento_final"; // 2ª fala, antes do humano
 export const TIPO_MENSAGEM_LINK_MEET_DIA = "link_meet_dia"; // link do Meet automático depois do SIM
+// Confirmação individual: o 1º botão do cartão da agenda envia, pela janela de
+// 24h aberta, uma mensagem interativa com os mesmos ids de botão do modelo.
+export const TIPO_MENSAGEM_CONFIRMACAO_INDIVIDUAL = "confirmacao_sessao_individual";
+// Mensagens que PEDEM a confirmação (modelo do lote ou individual). A
+// resposta casa com a última delas enviada para a sessão (ehModeloAtual).
+export const TIPOS_PEDIDO_CONFIRMACAO = [TIPO_MENSAGEM_CONFIRMACAO_DIA, TIPO_MENSAGEM_CONFIRMACAO_INDIVIDUAL];
 export const TIPOS_MENSAGEM_CONFIRMACAO_DIA = [
   TIPO_MENSAGEM_CONFIRMACAO_DIA,
+  TIPO_MENSAGEM_CONFIRMACAO_INDIVIDUAL,
   TIPO_MENSAGEM_CONFIRMACAO_DIA_SIM,
   TIPO_MENSAGEM_REAGENDAMENTO_PERGUNTA,
   TIPO_MENSAGEM_REAGENDAMENTO_FINAL,
@@ -165,6 +172,84 @@ export function motivoForaConfirmacaoDia(a: AgendamentoCandidato): string | null
   if (!tel) return "sem telefone";
   if (!normalizarTelefoneE164(tel)) return "telefone inválido";
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Confirmação individual (1º botão do cartão da agenda)
+
+// Limite da Meta para o título de botão de resposta (interactive "button").
+export const LIMITE_TITULO_BOTAO = 20;
+// Mesma ordem dos payloads: índice 0 = SIM, 1 = NÃO. "NÃO, preciso remarcar"
+// passaria do limite (21).
+export const TITULOS_BOTOES_CONFIRMACAO_INDIVIDUAL = ["SIM, confirmo", "Preciso remarcar"];
+
+export function textoConfirmacaoIndividual(primeiroNome: string, data: string, hora: string): string {
+  return `Oiê, ${primeiroNome}! 🌸
+Para deixarmos tudo certinho, podemos confirmar a sua sessão com a Dra. Pâmela Rachid no dia *${data}*, às *${hora}*? 🗓`;
+}
+
+// "sexta-feira 27/11 às 14:30" (calendário de SP), para a pergunta do popup.
+export function descreverSessaoPopup(inicio: Date): string {
+  const diaSemana = inicio.toLocaleDateString("pt-BR", { weekday: "long", timeZone: TIMEZONE }).toLowerCase();
+  const diaMes = inicio.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: TIMEZONE });
+  const c = componentesSP(inicio);
+  return `${diaSemana} ${diaMes} às ${String(c.hora).padStart(2, "0")}:${String(c.minuto).padStart(2, "0")}`;
+}
+
+export function perguntaPopupConfirmacaoIndividual(nome: string, inicio: Date): string {
+  return `Enviar confirmação pelo WhatsApp do consultório para ${nome} — ${descreverSessaoPopup(inicio)}?`;
+}
+
+export const TEXTO_JANELA_FECHADA =
+  "A janela de 24h com este paciente está fechada. Use a Confirmação do dia (modelo da Meta) ou peça para ele mandar uma mensagem.";
+
+export interface EntradaConfirmacaoIndividual {
+  status: string;
+  confirmada: boolean;
+  arquivada: boolean;
+  pacienteId: string | null;
+  telefonePaciente: string | null;
+  inicio: Date;
+  confirmacaoDiaEnviadaEm: Date | null;
+  confirmacaoDiaResposta: string | null;
+  ativa: boolean; // WHATSAPP_CONFIRMACAO_DIA_ATIVA
+  erroCanal: string | null; // canal do consultório ausente/inativo
+  agora: Date;
+}
+
+export type EstadoConfirmacaoIndividual =
+  | { estado: "elegivel" }
+  | { estado: "aguardando"; enviadaEm: Date } // pode reenviar
+  | { estado: "confirmada" }
+  | { estado: "inelegivel"; motivo: string };
+
+// Mesma elegibilidade da confirmação do dia, mais "a sessão já começou".
+// Confirmação já enviada (lote ou individual) e sem resposta = aguardando.
+export function estadoConfirmacaoIndividual(e: EntradaConfirmacaoIndividual): EstadoConfirmacaoIndividual {
+  const fora = (motivo: string): EstadoConfirmacaoIndividual => ({ estado: "inelegivel", motivo });
+  if (!e.pacienteId) return fora("mentoria (sem paciente)");
+  if (e.status === "CANCELADA") return fora("sessão cancelada");
+  if (e.status !== "AGENDADA") return fora(`sessão com status ${e.status}`);
+  if (e.arquivada) return fora("sessão arquivada");
+  if (e.confirmada) return { estado: "confirmada" };
+  if (e.inicio.getTime() <= e.agora.getTime()) return fora("a sessão já começou");
+  const tel = e.telefonePaciente?.trim();
+  if (!tel) return fora("paciente sem telefone");
+  if (!normalizarTelefoneE164(tel)) return fora("telefone do paciente inválido");
+  if (!e.ativa) return fora("envio desligado (WHATSAPP_CONFIRMACAO_DIA_ATIVA)");
+  if (e.erroCanal) return fora(e.erroCanal);
+  if (e.confirmacaoDiaResposta === "NAO") return fora("o paciente já respondeu NÃO à confirmação");
+  if (e.confirmacaoDiaResposta) return { estado: "confirmada" };
+  if (e.confirmacaoDiaEnviadaEm) return { estado: "aguardando", enviadaEm: e.confirmacaoDiaEnviadaEm };
+  return { estado: "elegivel" };
+}
+
+// Erro da Meta → texto para a equipe. 131047 = fora da janela de 24h.
+export function traduzirErroEnvioIndividual(erro: string | undefined): string {
+  const e = erro ?? "";
+  if (/re-?engagement|24 ?h|131047/i.test(e)) return TEXTO_JANELA_FECHADA;
+  if (/131026|undeliverable|not a valid whatsapp/i.test(e)) return "Não foi possível entregar: o número pode não ter WhatsApp.";
+  return `Falha no envio pelo WhatsApp${e ? `: ${e}` : ""}.`;
 }
 
 // ---------------------------------------------------------------------------
