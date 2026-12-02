@@ -111,6 +111,44 @@ export async function enviarTemplateCorpo(
   );
 }
 
+// Componente de botão de URL dinâmica de um modelo: `sufixo` substitui o {{1}}
+// da URL cadastrada no botão (ex.: https://meet.google.com/{{1}}).
+export function componenteBotaoUrl(index: number, sufixo: string) {
+  return {
+    type: "button",
+    sub_type: "url",
+    index: String(index),
+    parameters: [{ type: "text", text: sufixo }],
+  };
+}
+
+// Modelo pt_BR com parâmetros no corpo e um botão de URL dinâmica (índice 0).
+// Mesmas regras de enviarTemplateCorpo. Não persiste nada.
+export async function enviarTemplateCorpoBotaoUrl(
+  telefoneBruto: string,
+  nomeTemplate: string,
+  parametrosCorpo: string[],
+  sufixoBotaoUrl: string,
+  canal?: CanalWhatsAppResolvido
+): Promise<EnviarMensagemLivreResultado> {
+  return postarMensagem(
+    `template ${nomeTemplate}`,
+    telefoneBruto,
+    {
+      type: "template",
+      template: {
+        name: nomeTemplate,
+        language: { code: "pt_BR" },
+        components: [
+          { type: "body", parameters: parametrosCorpo.map((text) => ({ type: "text", text })) },
+          componenteBotaoUrl(0, sufixoBotaoUrl),
+        ],
+      },
+    },
+    canal
+  );
+}
+
 // Mensagem com até 3 botões de resposta rápida (interactive "button"). Limites
 // da Meta: corpo até 1024 caracteres, título do botão até 20, ids únicos.
 // Quem chama já deve mandar os botões normalizados (ver ia/leadRegras.ts).

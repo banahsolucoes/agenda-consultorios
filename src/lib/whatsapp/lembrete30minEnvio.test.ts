@@ -6,7 +6,11 @@ const prisma = vi.hoisted(() => ({
   conversaWhatsapp: { findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
   mensagemWhatsapp: { create: vi.fn(), findFirst: vi.fn() },
 }));
-const envio = vi.hoisted(() => ({ enviarMensagemLivre: vi.fn(), enviarTemplateCorpo: vi.fn() }));
+const envio = vi.hoisted(() => ({
+  enviarMensagemLivre: vi.fn(),
+  enviarTemplateCorpo: vi.fn(),
+  enviarTemplateCorpoBotaoUrl: vi.fn(),
+}));
 
 vi.mock("@/lib/prisma", () => ({ prisma }));
 vi.mock("@/lib/whatsapp/enviarMensagem", () => envio);
@@ -28,6 +32,7 @@ const agendamento = (over: Record<string, unknown> = {}) => ({
   arquivada: false,
   pacienteId: "pac1",
   lembrete30EnviadoEm: null,
+  linkMeet: null as string | null,
   tipoSessao: { ehOnline: true },
   paciente: { nome: "Ana Souza", telefone: "11993944786", tipoSessao: null },
   ...over,
@@ -48,6 +53,7 @@ beforeEach(() => {
   prisma.conversaWhatsapp.create.mockResolvedValue({ id: "conv1" });
   envio.enviarMensagemLivre.mockResolvedValue({ sucesso: true, wamid: "wamid.livre" });
   envio.enviarTemplateCorpo.mockResolvedValue({ sucesso: true, wamid: "wamid.tpl" });
+  envio.enviarTemplateCorpoBotaoUrl.mockResolvedValue({ sucesso: true, wamid: "wamid.tpl.link" });
 });
 
 describe("processarLembretes30min", () => {
@@ -163,5 +169,54 @@ describe("processarLembretes30min", () => {
     const resumo = await processarLembretes30min(agora, env);
     expect(resumo.erro).toBe("canal do consultório não encontrado");
     expect(prisma.agendamento.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("link do Meet no aviso online", () => {
+  const link = "https://meet.google.com/abc-defg-hij";
+
+  it("seleciona linkMeet na query", async () => {
+    await processarLembretes30min(agora, env);
+    expect(prisma.agendamento.findMany.mock.calls[0][0].select).toMatchObject({ linkMeet: true });
+  });
+
+  it("janela aberta + linkMeet → texto livre com o link", async () => {
+    prisma.agendamento.findMany.mockResolvedValue([agendamento({ linkMeet: link })]);
+    prisma.conversaWhatsapp.findMany.mockResolvedValue([
+      { telefone: "5511993944786", janelaAbertaAte: new Date(agora.getTime() + 60 * 60 * 1000) },
+    ]);
+    await processarLembretes30min(agora, { ...env, WHATSAPP_LEMBRETE_30MIN_MODELO_LINK: "true" });
+    const texto = envio.enviarMensagemLivre.mock.calls[0][1];
+    expect(texto).toContain(`🔗 *Link da sessão:* ${link}`);
+    expect(envio.enviarTemplateCorpoBotaoUrl).not.toHaveBeenCalled();
+  });
+
+  it("janela fechada + env ligada + link → modelo com botão e histórico com o texto completo", async () => {
+    prisma.agendamento.findMany.mockResolvedValue([agendamento({ linkMeet: link })]);
+    const resumo = await processarLembretes30min(agora, { ...env, WHATSAPP_LEMBRETE_30MIN_MODELO_LINK: "true" });
+    expect(resumo).toMatchObject({ enviados: 1, enviadosTemplate: 1 });
+    expect(envio.enviarTemplateCorpo).not.toHaveBeenCalled();
+    expect(envio.enviarTemplateCorpoBotaoUrl).toHaveBeenCalledWith(
+      "5511993944786",
+      "lembrete_sessao_online_link",
+      ["Ana", "14:30"],
+      "abc-defg-hij",
+      expect.objectContaining({ canalId: "canal1" })
+    );
+    const gravada = prisma.mensagemWhatsapp.create.mock.calls[0][0].data;
+    expect(gravada.texto).toContain("🔗 Na hora da sessão, é só tocar no botão abaixo para entrar.");
+    expect(gravada.wamid).toBe("wamid.tpl.link");
+  });
+
+  it("janela fechada + env desligada → modelo antigo mesmo com link", async () => {
+    prisma.agendamento.findMany.mockResolvedValue([agendamento({ linkMeet: link })]);
+    await processarLembretes30min(agora, env);
+    expect(envio.enviarTemplateCorpoBotaoUrl).not.toHaveBeenCalled();
+    expect(envio.enviarTemplateCorpo).toHaveBeenCalledWith(
+      "5511993944786",
+      "lembrete_sessao_online",
+      ["Ana", "14:30"],
+      expect.anything()
+    );
   });
 });

@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { parseNumerosTeste } from "./canal";
 import {
   LINK_ENDERECO_PRESENCIAL,
+  codigoReuniaoMeet,
+  modeloLinkLembrete30minAtivo,
+  textoLembrete30minModeloLink,
   destinatarioPermitidoLembrete30min,
   flagsLembrete30min,
   janelaDoTelefone,
@@ -149,5 +152,113 @@ describe("travas", () => {
     expect(destinatarioPermitidoLembrete30min("11993944786", true, numeros)).toBe(true);
     expect(destinatarioPermitidoLembrete30min("11988887777", true, numeros)).toBe(false);
     expect(destinatarioPermitidoLembrete30min("11988887777", false, numeros)).toBe(true);
+  });
+});
+
+describe("link do Meet (sessão online)", () => {
+  const base = { primeiroNome: "Ana", hora: "14:30", agora };
+  const link = "https://meet.google.com/abc-defg-hij";
+  const fechamento = "\n\nEstaremos te esperando. Tenha uma excelente sessão! ✨";
+
+  it("texto livre com linkMeet → bloco do link antes do fechamento", () => {
+    const plano = planejarEnvioLembrete30min({
+      ...base,
+      modalidade: "ONLINE",
+      janelaAbertaAte: minutos(60),
+      linkMeet: link,
+    });
+    expect(plano.tipo).toBe("livre");
+    expect(plano.texto).toContain(`minutinho\n\n🔗 *Link da sessão:* ${link}${fechamento}`);
+    expect(plano.texto.endsWith(fechamento)).toBe(true);
+  });
+
+  it("texto livre sem linkMeet → igual a hoje", () => {
+    for (const linkMeet of [null, undefined, "", "   "]) {
+      const plano = planejarEnvioLembrete30min({
+        ...base,
+        modalidade: "ONLINE",
+        janelaAbertaAte: minutos(60),
+        linkMeet,
+      });
+      expect(plano.texto).toBe(textoLembrete30min("ONLINE", "Ana", "14:30", false));
+      expect(plano.texto).not.toContain("🔗");
+    }
+  });
+
+  it("presencial ignora o linkMeet", () => {
+    const plano = planejarEnvioLembrete30min({
+      ...base,
+      modalidade: "PRESENCIAL",
+      janelaAbertaAte: minutos(60),
+      linkMeet: link,
+    });
+    expect(plano.texto).not.toContain("meet.google.com");
+  });
+
+  it("env WHATSAPP_LEMBRETE_30MIN_MODELO_LINK: só \"true\" liga", () => {
+    expect(modeloLinkLembrete30minAtivo({})).toBe(false);
+    expect(modeloLinkLembrete30minAtivo({ WHATSAPP_LEMBRETE_30MIN_MODELO_LINK: "1" })).toBe(false);
+    expect(modeloLinkLembrete30minAtivo({ WHATSAPP_LEMBRETE_30MIN_MODELO_LINK: "true" })).toBe(true);
+  });
+
+  it("extrai o código do Meet", () => {
+    expect(codigoReuniaoMeet(link)).toBe("abc-defg-hij");
+    expect(codigoReuniaoMeet(`${link}?authuser=0`)).toBe("abc-defg-hij");
+    expect(codigoReuniaoMeet(`${link}#x`)).toBe("abc-defg-hij");
+    expect(codigoReuniaoMeet(`${link}/`)).toBe("abc-defg-hij");
+    expect(codigoReuniaoMeet(`  ${link}  `)).toBe("abc-defg-hij");
+    expect(codigoReuniaoMeet("https://meet.google.com/")).toBeNull();
+    expect(codigoReuniaoMeet("https://meet.google.com/?x=1")).toBeNull();
+    expect(codigoReuniaoMeet("https://meet.google.com/lookup/abc")).toBeNull();
+    expect(codigoReuniaoMeet("http://meet.google.com/abc-defg-hij")).toBeNull();
+    expect(codigoReuniaoMeet("https://zoom.us/j/123")).toBeNull();
+    expect(codigoReuniaoMeet(null)).toBeNull();
+    expect(codigoReuniaoMeet(undefined)).toBeNull();
+  });
+
+  it("janela fechada + env ligada + link do Meet → modelo com botão e texto completo", () => {
+    const plano = planejarEnvioLembrete30min({
+      ...base,
+      modalidade: "ONLINE",
+      janelaAbertaAte: null,
+      linkMeet: `${link}?authuser=0`,
+      modeloLinkAtivo: true,
+    });
+    expect(plano).toMatchObject({
+      tipo: "template",
+      nomeTemplate: "lembrete_sessao_online_link",
+      parametros: ["Ana", "14:30"],
+      sufixoBotaoUrl: "abc-defg-hij",
+    });
+    expect(plano.texto).toBe(textoLembrete30minModeloLink("Ana", "14:30"));
+    expect(plano.texto).toContain(
+      `minutinho\n\n🔗 Na hora da sessão, é só tocar no botão abaixo para entrar.${fechamento}`
+    );
+    expect(plano.texto).toContain("Oiê, Ana! 💜");
+    expect(plano.texto).toContain("🕐 *Horário: 14:30*");
+    expect(plano.texto.endsWith(fechamento)).toBe(true);
+  });
+
+  it("modelo antigo: env desligada, sem link, link fora do padrão ou presencial", () => {
+    const casos = [
+      { modalidade: "ONLINE" as const, linkMeet: link, modeloLinkAtivo: false },
+      { modalidade: "ONLINE" as const, linkMeet: link, modeloLinkAtivo: undefined },
+      { modalidade: "ONLINE" as const, linkMeet: null, modeloLinkAtivo: true },
+      { modalidade: "ONLINE" as const, linkMeet: "https://zoom.us/j/123", modeloLinkAtivo: true },
+    ];
+    for (const caso of casos) {
+      const plano = planejarEnvioLembrete30min({ ...base, ...caso, janelaAbertaAte: null });
+      expect(plano).toMatchObject({ tipo: "template", nomeTemplate: "lembrete_sessao_online" });
+      expect(plano.tipo === "template" && plano.sufixoBotaoUrl).toBeFalsy();
+      expect(plano.texto).toBe(textoLembrete30min("ONLINE", "Ana", "14:30", false));
+    }
+    const presencial = planejarEnvioLembrete30min({
+      ...base,
+      modalidade: "PRESENCIAL",
+      janelaAbertaAte: null,
+      linkMeet: link,
+      modeloLinkAtivo: true,
+    });
+    expect(presencial).toMatchObject({ tipo: "template", nomeTemplate: "lembrete_sessao_presencial" });
   });
 });

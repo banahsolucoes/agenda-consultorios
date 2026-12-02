@@ -129,8 +129,8 @@ Aqui, são identificados:
 ⏱ *Duração máxima da avaliação: 1h30*
 ```
 
-### Promoção vigente (até 31/12/2026)
-Use este texto somente se a data de hoje for até 31/12/2026:
+### Promoção vigente (até 23/12/2026)
+Use este texto somente se a data de hoje for até 23/12/2026:
 ```
 🎄✨ *ESPECIAL DE NATAL | FONO PÂMELA RACHID* ✨🎄
 
@@ -139,11 +139,11 @@ de ~R$ 800,00~ por apenas *R$ 400,00* ❤️
 
 💳 _O pagamento deve ser feito no ato do agendamento, para garantir a reserva da data e do horário._
 
-⏳ Promoção válida somente até o dia *31/12/2026*. As vagas são limitadas!
+⏳ Promoção válida somente até o dia *23/12/2026*. As vagas são limitadas!
 ```
 
-### Valor sem promoção (depois de 31/12/2026)
-Use este texto no lugar da promoção quando a data de hoje for depois de 31/12/2026:
+### Valor sem promoção (depois de 23/12/2026)
+Use este texto no lugar da promoção quando a data de hoje for depois de 23/12/2026:
 ```
 💰 *Investimento da Avaliação*
 
@@ -179,7 +179,7 @@ Depois use a ação ENCERRAR.
 ## Valores e condições vigentes
 Use somente os valores desta seção. Se a data de hoje estiver depois do fim de uma promoção, não mencione a promoção e use o valor normal.
 - Avaliação: valor normal R$ 800,00.
-- Promoção Especial de Natal: de R$ 800,00 por *R$ 400,00*, válida até 31/12/2026, com vagas limitadas.
+- Promoção Especial de Natal: de R$ 800,00 por *R$ 400,00*, válida até 23/12/2026, com vagas limitadas.
 - Pagamento da avaliação: no ato do agendamento, para garantir a reserva da data e do horário.
 - Sessões: entre R$ 433,00 e R$ 500,00.
 - Pagamento: PIX ou cartão de crédito (juros conforme as parcelas, até 12x).

@@ -3,7 +3,7 @@ import { formatarHoraSP } from "@/lib/timezone";
 import { primeiroNome } from "@/lib/templatesMensagem";
 import { normalizarTelefoneE164 } from "@/lib/whatsapp/telefone";
 import { canalDeEnvioDaConversa, parseNumerosTeste } from "@/lib/whatsapp/canal";
-import { enviarMensagemLivre, enviarTemplateCorpo } from "@/lib/whatsapp/enviarMensagem";
+import { enviarMensagemLivre, enviarTemplateCorpo, enviarTemplateCorpoBotaoUrl } from "@/lib/whatsapp/enviarMensagem";
 import {
   PHONE_NUMBER_ID_CONSULTORIO,
   TIPO_MENSAGEM_LEMBRETE_30MIN,
@@ -12,6 +12,7 @@ import {
   janelaDoTelefone,
   janelaLembrete30min,
   modalidadeSessao,
+  modeloLinkLembrete30minAtivo,
   motivoInelegivelLembrete30min,
   planejarEnvioLembrete30min,
 } from "@/lib/whatsapp/lembrete30min";
@@ -46,6 +47,7 @@ export async function processarLembretes30min(
   env: Record<string, string | undefined> = process.env
 ): Promise<ResumoLembrete30min> {
   const { ativo, somenteTeste } = flagsLembrete30min(env);
+  const modeloLinkAtivo = modeloLinkLembrete30minAtivo(env);
   const resumo: ResumoLembrete30min = {
     ativo,
     somenteTeste,
@@ -93,6 +95,7 @@ export async function processarLembretes30min(
       arquivada: true,
       pacienteId: true,
       lembrete30EnviadoEm: true,
+      linkMeet: true,
       tipoSessao: { select: { ehOnline: true } },
       paciente: {
         select: { nome: true, telefone: true, tipoSessao: { select: { ehOnline: true } } },
@@ -158,12 +161,22 @@ export async function processarLembretes30min(
         hora: formatarHoraSP(ag.inicio),
         janelaAbertaAte,
         agora,
+        linkMeet: ag.linkMeet,
+        modeloLinkAtivo,
       });
 
       const resultado =
         plano.tipo === "livre"
           ? await enviarMensagemLivre(telefoneE164, plano.texto, canal)
-          : await enviarTemplateCorpo(telefoneE164, plano.nomeTemplate, plano.parametros, canal);
+          : plano.sufixoBotaoUrl
+            ? await enviarTemplateCorpoBotaoUrl(
+                telefoneE164,
+                plano.nomeTemplate,
+                plano.parametros,
+                plano.sufixoBotaoUrl,
+                canal
+              )
+            : await enviarTemplateCorpo(telefoneE164, plano.nomeTemplate, plano.parametros, canal);
 
       if (!resultado.sucesso) {
         // O erro já foi logado por postarMensagem (telefone + erro da Meta,
