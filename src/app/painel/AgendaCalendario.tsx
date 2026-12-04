@@ -24,6 +24,7 @@ import {
 } from "@/lib/templatesMensagem";
 import DatePickerSP from "./DatePickerSP";
 import ConfirmacaoDiaModal from "./ConfirmacaoDiaModal";
+import LinksDiaModal from "./LinksDiaModal";
 import ConfirmacaoIndividualModal from "./ConfirmacaoIndividualModal";
 import FeriasColetivasModal from "./FeriasColetivasModal";
 import AnamneseModal from "./AnamneseModal";
@@ -319,6 +320,7 @@ export default function AgendaCalendario({
   const { enviarComCadencia, modalForcarCadencia } = useForcarCadencia();
   const [modalNovo, setModalNovo] = useState(false);
   const [modalConfirmacaoDia, setModalConfirmacaoDia] = useState(false);
+  const [modalLinksDia, setModalLinksDia] = useState(false);
   // Sessão do popup do 1º botão do cartão (confirmação individual).
   const [confirmacaoIndividual, setConfirmacaoIndividual] = useState<SessaoAgenda | null>(null);
   const [modalFerias, setModalFerias] = useState(false);
@@ -741,6 +743,12 @@ export default function AgendaCalendario({
           >
             Confirmação do dia
           </button>
+          <button
+            onClick={() => setModalLinksDia(true)}
+            className="rounded-lg border border-border px-3 py-1.5 text-sm font-medium text-fg hover:bg-bg"
+          >
+            Enviar links do dia
+          </button>
           {podeFeriasColetivas && (
             <button
               onClick={() => setModalFerias(true)}
@@ -924,6 +932,15 @@ export default function AgendaCalendario({
           // Amanhã (SP) por padrão: o modelo pede confirmação "até hoje".
           dataInicial={dataISODeData(somarDiasSP(new Date(), 1))}
           onFechar={() => setModalConfirmacaoDia(false)}
+          onEnviado={() => carregarSessoes()}
+        />
+      )}
+
+      {modalLinksDia && (
+        <LinksDiaModal
+          // Hoje (SP) por padrão: o link sai no dia da sessão.
+          dataInicial={dataISODeData(new Date())}
+          onFechar={() => setModalLinksDia(false)}
           onEnviado={() => carregarSessoes()}
         />
       )}

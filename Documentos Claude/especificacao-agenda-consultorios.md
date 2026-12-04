@@ -563,6 +563,18 @@ Os pacotes perdem os dias de validade que tinham ganhado.
 
 Detalhe técnico em `ARCHITECTURE.md` §17.
 
+### 11.14 Enviar links do dia em lote (2026-12-04)
+
+Botão **"Enviar links do dia"** na barra da agenda, ao lado de "Confirmação do dia" (mesma permissão). A equipe escolhe a data (abre em hoje) e vê a prévia: quem vai receber, e por qual caminho (texto livre ou modelo da Meta), e quem fica de fora com o motivo. "Enviar" manda e mostra o resumo: enviados, falhas com o motivo e pulados com o motivo.
+
+- **Quem recebe**: sessões do dia, agendadas, confirmadas, não arquivadas, **online** (mesma regra do aviso de 30 minutos), com link do Meet, com paciente e telefone válido, que ainda não começaram e que ainda não receberam o link.
+- **Quem fica de fora (com motivo)**: já recebeu o link (inclusive pelo envio automático das 8h), presencial, sem link, não confirmada, cancelada, arquivada, já começou, sem telefone, reunião de mentoria.
+- **Como sai** (número do consultório): se o paciente escreveu nas últimas 24h, vai o mesmo texto de "Mensagem do link do Meet" das configurações (igual ao envio automático). Se não, vai o modelo da Meta `link_sessao_dia`: "Olá, {primeiro nome}!!! 💜 Esse será o link para a sua sessão no dia *dd/mm*, às *HH:mm*. 🔗 Na hora da sessão, é só tocar no botão abaixo para entrar. Sessão {n/total} …", com o botão que abre o Meet. Em avaliação, a linha fica "Sessão de avaliação"; sem número de pacote, "Sessão confirmada".
+- **Enquanto a Meta não aprova o modelo** (`WHATSAPP_LINK_MEET_MODELO_ATIVO` desligada, padrão): quem está sem conversa aberta aparece como "pulado: janela fechada (modelo aguardando aprovação)". Link que não é `https://meet.google.com/...` com a conversa fechada também é pulado (o botão do modelo só abre o Meet).
+- **Uma vez só**: cada sessão recebe o link uma vez, mesmo com dois cliques. Quem recebeu por aqui não recebe de novo às 8h (consultório) nem às 9h (número da agenda). Se a Meta recusar, a sessão aparece em falhas e continua podendo receber depois. A mensagem fica no histórico da conversa do consultório.
+
+Detalhe técnico em `ARCHITECTURE.md` §10.19.
+
 ---
 
 ## 12. Módulo Mentoria
