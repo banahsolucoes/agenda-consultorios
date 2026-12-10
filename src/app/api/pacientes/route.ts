@@ -5,6 +5,7 @@ import { registrarLog } from "@/lib/auditoria";
 import { pareceUrl } from "@/lib/validacao";
 import { enfileirar } from "@/lib/sincronizacao";
 import { soDigitos } from "@/lib/importacao";
+import { telefoneParaGravar } from "@/lib/whatsapp/telefone";
 
 // GET /api/pacientes — lista pacientes da clínica do usuário logado
 // ?filtro=ativos (default) | finalizados | cancelados | todos
@@ -78,6 +79,10 @@ export async function POST(req: NextRequest) {
   if (body.origemCadastro && !["MANUAL", "FORMS"].includes(body.origemCadastro)) {
     return NextResponse.json({ erro: "origemCadastro inválida" }, { status: 400 });
   }
+  const telefone = telefoneParaGravar(body.telefone);
+  if (!telefone.ok) {
+    return NextResponse.json({ erro: telefone.erro }, { status: 400 });
+  }
   if (body.pastaDriveUrl && !pareceUrl(body.pastaDriveUrl)) {
     return NextResponse.json({ erro: "pastaDriveUrl deve ser uma URL válida" }, { status: 400 });
   }
@@ -88,7 +93,7 @@ export async function POST(req: NextRequest) {
       data: {
         clinicaId: usuario.clinicaId,  // vem do login, não do request
         nome: body.nome,
-        telefone: body.telefone ?? null,
+        telefone: telefone.valor,
         email: body.email ?? null,
         cpf: soDigitos(String(body.cpf ?? "")) || null,
         rg: body.rg ?? null,

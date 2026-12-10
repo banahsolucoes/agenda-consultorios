@@ -759,6 +759,28 @@ Depois de aprovado, ligar `WHATSAPP_AVISO_EQUIPE_MODELO_ATIVO=true`.
 
 **Testes**: `avisoEquipe.test.ts`.
 
+### 10.21 Telefones de fora do Brasil (2026-12-10)
+
+**Bug**: `normalizarTelefoneE164` prefixava 55 em qualquer número de 10–11 dígitos. "+1 (407) 308-1482" tem 11 dígitos e ia para **5514073081482**. Todos os envios automáticos (lembrete de 30 min, confirmação do dia, link do Meet, aviso à equipe, inbox) passam por ela, então pacientes dos EUA e da Suíça nunca receberam nada. O que a equipe mandava pelo celular (Coexistência) ia certo. Os modelos afetados são todos de Utilidade (conferido na Meta em 2026-12-10): não era bloqueio de Marketing.
+
+**Regra nova** (`src/lib/whatsapp/telefone.ts`, `libphonenumber-js/max`, `analisarTelefone`):
+1. Com "+" ou "00": mantém o país ("+1 (407) 308-1482" → `14073081482`).
+2. Sem código, 10–11 dígitos: Brasil se for número brasileiro válido. Se não for, e **não tiver formato brasileiro** (`temFormatoBrasileiro`: DDD em uso e, com 11 dígitos, o 9 do celular; com 10, começando de 2 a 9), lê como número com código de país ("14073081482" → EUA). Celular antigo sem o nono dígito ("(47) 9912-4403") continua Brasil, nunca Noruega (+47).
+3. 12 dígitos ou mais sem "+": já tem código de país (formato da Meta).
+Números que a biblioteca não valida mas têm cara de E.164 (celular BR antigo sem o 9, com ou sem 55) continuam aceitos para envio como antes, com `valido: false`.
+
+Grava e envia sempre em E.164 só dígitos, sem "+". Funções: `normalizarTelefoneE164` (envio/comparação), `telefoneMetaE164` (lado da Meta, sempre internacional; usado em `buscarPacientePorTelefone` do webhook), `validarTelefoneCadastro`/`telefoneParaGravar` (cadastro: exige número válido; valor igual ao já gravado passa sem validar para não travar a edição de outros campos), `telefoneParaImportar` (formulário de anamnese e importação: válido vira E.164, fora do padrão fica como veio), `formatarTelefoneExibicao` (BR "(11) 99999-9999", outros "+1 407 308 1482"), `bandeiraPais`.
+
+**Cadastro**: `POST /api/pacientes` e `PATCH /api/pacientes/[id]` devolvem 400 com `ERRO_TELEFONE_INVALIDO` para número inválido. No painel, `CampoTelefone` mostra a bandeira e a sigla do país detectado e a mensagem de erro, e o salvamento é bloqueado antes do envio. Lista e detalhe do paciente mostram o telefone formatado. Lead não tem formulário de cadastro: o telefone vem da Meta (`wa_id`) ou da planilha (`validarTelefoneLead`, agora com a mesma regra).
+
+**Planilha (Marketing para EUA)**: `primeiro_contato_lead` é o único modelo de Marketing. Número dos EUA não recebe o modelo: a linha é marcada `MARKETING INDISPONÍVEL EUA` na coluna H e não é reenviada (conta como contatado). Status 131049 de número dos EUA vindo da Meta também marca isso.
+
+**Webhook**: status `failed` de qualquer canal gera `console.error("[whatsapp webhook] FALHA NA ENTREGA", { canal, wamid, destinatario, codigo, titulo, detalhe })`. Até aqui as falhas só apareciam misturadas no log de status e não ficam no banco.
+
+**Correção dos dados**: `npx tsx scripts/corrigir-telefones.ts` lista (sem alterar) pacientes por categoria (ENVIO ERRADO, ESTRANGEIRO, INVÁLIDO, FORMATO) e as conversas com "55" a mais na frente de número estrangeiro. `--executar` grava `Paciente.telefone` em E.164 (backup em `scripts/_backup-telefones-*.json`); conversas nunca são alteradas. O envio já sai certo depois do deploy, mesmo sem rodar o script.
+
+**Testes**: `telefone.test.ts`, `CampoTelefone.test.ts`, `leadsPlanilha.test.ts` (números estrangeiros).
+
 ## 11. Módulo Mentoria
 
 ### 10.1 Visão geral

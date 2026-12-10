@@ -4,6 +4,7 @@ import { getUsuarioLogado } from "@/lib/auth";
 import { montarAnamneseDeRespostas } from "@/lib/importacao";
 import { formatarDataCompletaSP } from "@/lib/timezone";
 import { registrarLog } from "@/lib/auditoria";
+import { telefoneParaImportar } from "@/lib/whatsapp/telefone";
 
 // Campos cadastrais que "Complementar cadastro" pode preencher — só quando
 // o Paciente está vazio nesse campo; nunca sobrescreve valor existente.
@@ -93,7 +94,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     for (const campo of CAMPOS_COMPLEMENTAVEIS) {
       const valorAtualPaciente = (paciente as unknown as Record<string, string | null>)[campo];
       const valorEnvio = camposPaciente[campo];
-      if (!valorAtualPaciente && valorEnvio) dadosComplementares[campo] = valorEnvio;
+      if (!valorAtualPaciente && valorEnvio) {
+        dadosComplementares[campo] = campo === "telefone" ? (telefoneParaImportar(valorEnvio) ?? valorEnvio) : valorEnvio;
+      }
     }
   }
 

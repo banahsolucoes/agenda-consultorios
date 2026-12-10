@@ -210,7 +210,7 @@ export async function processarStatusLeadsPlanilha(
   env: Record<string, string | undefined> = process.env
 ): Promise<void> {
   for (const bruto of statuses) {
-    const status = bruto as { id?: string; status?: string; errors?: { code?: number; title?: string }[] };
+    const status = bruto as { id?: string; status?: string; recipient_id?: string; errors?: { code?: number; title?: string }[] };
     const texto = textoColunaParaStatus(status);
     if (!texto || !status.id) continue;
     try {

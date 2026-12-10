@@ -4,6 +4,7 @@ import { getUsuarioLogado } from "@/lib/auth";
 import { cpfMatematicamenteValido, soDigitosCpf } from "@/lib/cpf";
 import { montarAnamneseDeRespostas } from "@/lib/importacao";
 import { registrarLog } from "@/lib/auditoria";
+import { telefoneParaImportar } from "@/lib/whatsapp/telefone";
 
 // Campos do Paciente que este fluxo pode preencher — mesmo conjunto das 13
 // perguntas cadastrais do seed (F1), menos os campos de endereço granular
@@ -103,7 +104,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         data: {
           clinicaId: usuario.clinicaId,
           nome: dadosPaciente.nome!,
-          telefone: dadosPaciente.telefone,
+          telefone: telefoneParaImportar(dadosPaciente.telefone),
           email: dadosPaciente.email,
           cpf: dadosPaciente.cpf,
           rg: dadosPaciente.rg,

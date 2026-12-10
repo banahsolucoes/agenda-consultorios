@@ -4,6 +4,7 @@ import { getUsuarioLogado } from "@/lib/auth";
 import { registrarLog } from "@/lib/auditoria";
 import { ErroImportacao, lerEDeduplicarPlanilha, soDigitos } from "@/lib/importacao";
 import { normalizarVazio } from "@/lib/validacao";
+import { telefoneParaImportar } from "@/lib/whatsapp/telefone";
 
 // Formato esperado de "Data de Nascimento" na planilha do Forms
 // (brasileiro, DD/MM/AAAA). Paciente.dataNascimento é String? — não há
@@ -64,7 +65,7 @@ export async function POST(req: NextRequest) {
           data: {
             clinicaId: usuario.clinicaId,
             nome: registro.nome,
-            telefone: registro.telefone || null,
+            telefone: telefoneParaImportar(registro.telefone),
             email: registro.email || null,
             cpf: soDigitos(registro.cpf || "") || null,
             logradouro: registro.logradouro || null,

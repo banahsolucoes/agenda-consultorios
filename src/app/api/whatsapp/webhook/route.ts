@@ -10,7 +10,7 @@ import {
   motivoParaNaoResponder,
   somenteTesteCanalLead,
 } from "@/lib/ia/leadRegras";
-import { normalizarTelefoneE164 } from "@/lib/whatsapp/telefone";
+import { normalizarTelefoneE164, telefoneMetaE164 } from "@/lib/whatsapp/telefone";
 import { houveLembrete30minRecente } from "@/lib/whatsapp/lembrete30minEnvio";
 import { ORIGEM_LEAD_PLANILHA } from "@/lib/whatsapp/leadsPlanilha";
 import { processarStatusLeadsPlanilha } from "@/lib/whatsapp/leadsPlanilhaEnvio";
@@ -113,8 +113,10 @@ function extrairTextoMensagem(mensagem: any): string {
 // índice único em Paciente.telefone, não dá pra fazer isso via WHERE no
 // banco sem mudar o dado na origem (cadastro), fora de escopo aqui. Volume
 // por clínica é baixo, então buscar todos e comparar em memória é barato.
+// O lado da Meta é lido como internacional (telefoneMetaE164): "14073081482"
+// é EUA, não um número brasileiro sem DDI (§10.21).
 async function buscarPacientePorTelefone(clinicaId: string, telefoneMeta: string): Promise<string | null> {
-  const alvo = normalizarTelefoneE164(telefoneMeta);
+  const alvo = telefoneMetaE164(telefoneMeta);
   if (!alvo) return null;
 
   const pacientes = await prisma.paciente.findMany({
@@ -414,6 +416,16 @@ async function processarEcosCoexistencia(canal: Extract<CanalWhatsAppResolvido, 
   }
 }
 
+// Status "failed" do webhook → o que logar (sem conteúdo da mensagem).
+function falhasDeEntrega(statuses: unknown[]) {
+  return statuses.flatMap((bruto) => {
+    const s = bruto as { id?: string; status?: string; recipient_id?: string; errors?: { code?: number; title?: string; message?: string; error_data?: { details?: string } }[] };
+    if (s?.status !== "failed") return [];
+    const e = s.errors?.[0];
+    return [{ wamid: s.id, destinatario: s.recipient_id, codigo: e?.code, titulo: e?.title, detalhe: e?.error_data?.details ?? e?.message }];
+  });
+}
+
 // Campos tratados. Sem `field` no payload = "messages" (comportamento antigo).
 // Qualquer outro campo (ex.: smb_app_state_sync, history da Coexistência) só é
 // logado (sem conteúdo, que pode ter dados de contatos) e responde 200.
@@ -488,6 +500,13 @@ export async function POST(req: NextRequest) {
 
     if (value?.statuses) {
       console.log("[whatsapp webhook] status de entrega recebido", JSON.stringify(value.statuses));
+      // Qualquer envio não entregue: erro visível com código e título da Meta
+      // (o envio em si voltou 200; a falha só chega aqui). §10.21.
+      if (Array.isArray(value.statuses)) {
+        for (const falha of falhasDeEntrega(value.statuses)) {
+          console.error("[whatsapp webhook] FALHA NA ENTREGA", { canal: canal.tipo, ...falha });
+        }
+      }
       // Aviso à equipe não entregue (ex.: 131047, janela de 24h fechada):
       // erro visível no log, porque o envio em si voltou 200.
       if (canal.tipo === "AGENDA" && Array.isArray(value.statuses)) {

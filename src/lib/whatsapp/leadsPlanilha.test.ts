@@ -174,6 +174,7 @@ describe("status da Meta → coluna H", () => {
     expect(textoColunaParaStatus({ status: "failed", errors: [{ code: 131026 }] })).toBe("SEM WHATSAPP");
     expect(textoColunaParaStatus({ status: "failed", errors: [{ code: "131026" }] })).toBe("SEM WHATSAPP");
     expect(textoColunaParaStatus({ status: "failed", errors: [{ code: 131049 }] })).toBe("FALHA NO ENVIO");
+    expect(textoColunaParaStatus({ status: "failed", recipient_id: "5511987654321", errors: [{ code: 131049 }] })).toBe("FALHA NO ENVIO");
     expect(textoColunaParaStatus({ status: "failed" })).toBe("FALHA NO ENVIO");
     for (const status of ["sent", "delivered", "read", undefined]) {
       expect(textoColunaParaStatus({ status })).toBeNull();
@@ -249,5 +250,39 @@ describe("histórico do modelo", () => {
   it("variável com $ não é interpretada como padrão de substituição", () => {
     expect(textoHistoricoPrimeiroContato("@ana$&", "$1")).toContain("Olá, @ana$&!");
     expect(textoHistoricoPrimeiroContato("@ana$&", "$1")).toContain("*$1*");
+  });
+});
+
+describe("números estrangeiros (§10.21)", () => {
+  it("+1 e 1 sem + com código de país válido: EUA, sem prefixar 55", () => {
+    expect(validarTelefoneLead("+1 (407) 308-1482")).toBe("14073081482");
+    expect(validarTelefoneLead("14073081482")).toBe("14073081482");
+  });
+
+  it("celular BR antigo sem o nono dígito continua inválido (não vira outro país)", () => {
+    expect(validarTelefoneLead("(47) 9912-4403")).toBeNull();
+  });
+
+  it("número dos EUA: não envia o modelo de Marketing e marca MARKETING INDISPONÍVEL EUA", () => {
+    const plano = planejarLeads({ ...semTeste, linhas: [linha(2, "+1 407 308-1482"), linha(3, "11912345678")] });
+    expect(plano.envios.map((e) => e.linha)).toEqual([3]);
+    expect(plano.marcacoes).toEqual([{ linha: 2, texto: "MARKETING INDISPONÍVEL EUA" }]);
+  });
+
+  it("linha já marcada MARKETING INDISPONÍVEL EUA não é reenviada", () => {
+    const plano = planejarLeads({ ...semTeste, linhas: [linha(2, "+1 407 308-1482", { contato: "MARKETING INDISPONÍVEL EUA" })] });
+    expect(plano.envios).toEqual([]);
+    expect(plano.marcacoes).toEqual([]);
+  });
+
+  it("outro país (Portugal) segue normal", () => {
+    const plano = planejarLeads({ ...semTeste, linhas: [linha(2, "+351 912 345 678")] });
+    expect(plano.envios.map((e) => e.telefone)).toEqual(["351912345678"]);
+  });
+
+  it("status 131049 para número dos EUA → MARKETING INDISPONÍVEL EUA", () => {
+    expect(textoColunaParaStatus({ status: "failed", recipient_id: "14073081482", errors: [{ code: 131049 }] })).toBe(
+      "MARKETING INDISPONÍVEL EUA"
+    );
   });
 });

@@ -27,6 +27,8 @@ import AnexosPaciente from "./AnexosPaciente";
 import AnamneseEditor from "./AnamneseEditor";
 import TarefaForm, { type TarefaFormValores } from "@/components/TarefaForm";
 import EmpurrarModal from "@/components/EmpurrarModal";
+import CampoTelefone, { estadoTelefone } from "@/components/CampoTelefone";
+import { ERRO_TELEFONE_INVALIDO, formatarTelefoneExibicao } from "@/lib/whatsapp/telefone";
 import { useForcarCadencia } from "@/components/ForcarCadenciaModal";
 import FrequenciaPacoteCampos, { validarSlot2Pacote } from "@/components/FrequenciaPacoteCampos";
 import { pode, type Papel } from "@/lib/permissoes";
@@ -810,7 +812,7 @@ export default function PainelPage() {
       nome: p.nome,
       cpf: p.cpf ?? "",
       rg: p.rg ?? "",
-      telefone: p.telefone ?? "",
+      telefone: formatarTelefoneExibicao(p.telefone),
       email: p.email ?? "",
       dataNascimento: p.dataNascimento ?? "",
       estadoCivil: p.estadoCivil ?? "",
@@ -871,6 +873,14 @@ export default function PainelPage() {
   async function handleSalvar(e: React.FormEvent) {
     e.preventDefault();
     setErroForm("");
+    // Telefone novo e inválido: bloqueia já aqui (o servidor também valida).
+    // Valor igual ao já gravado passa, como no servidor (cadastro antigo).
+    const telefoneInalterado =
+      pacienteEditando && form.telefone.trim() === formatarTelefoneExibicao(pacienteEditando.telefone);
+    if (!telefoneInalterado && estadoTelefone(form.telefone).invalido) {
+      setErroForm(ERRO_TELEFONE_INVALIDO);
+      return;
+    }
     setSalvando(true);
 
     try {
@@ -1888,7 +1898,7 @@ export default function PainelPage() {
                         <div>
                           <p className="font-medium text-fg">{p.nome}</p>
                           <p className="mt-1 text-sm text-muted">
-                            {p.telefone ?? "sem telefone"}
+                            {p.telefone ? formatarTelefoneExibicao(p.telefone) : "sem telefone"}
                           </p>
                         </div>
                         <button
@@ -1948,7 +1958,7 @@ export default function PainelPage() {
                   <Campo label="Nome" name="nome" value={form.nome} onChange={handleChange} required className="sm:col-span-2" />
                   <Campo label="CPF" name="cpf" value={form.cpf} onChange={handleChange} />
                   <Campo label="RG" name="rg" value={form.rg} onChange={handleChange} />
-                  <Campo label="Telefone" name="telefone" value={form.telefone} onChange={handleChange} />
+                  <CampoTelefone label="Telefone" name="telefone" value={form.telefone} onChange={handleChange} />
                   <Campo label="E-mail" name="email" value={form.email} onChange={handleChange} type="email" className="sm:col-span-2" />
                   <Campo label="Data de nascimento" name="dataNascimento" value={form.dataNascimento} onChange={handleChange} placeholder="DD/MM/AAAA" />
                   <Campo label="Estado civil" name="estadoCivil" value={form.estadoCivil} onChange={handleChange} />
@@ -2116,7 +2126,7 @@ export default function PainelPage() {
                   {pacienteSelecionado.nome}
                 </h2>
                 <p className="text-sm text-muted">
-                  {pacienteSelecionado.telefone ?? "sem telefone"}
+                  {pacienteSelecionado.telefone ? formatarTelefoneExibicao(pacienteSelecionado.telefone) : "sem telefone"}
                 </p>
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   {tiposSessao.find((t) => t.id === pacienteSelecionado.tipoSessaoId) && (

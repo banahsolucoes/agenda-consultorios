@@ -7,6 +7,7 @@ import { pareceUrl, normalizarVazio } from "@/lib/validacao";
 import { soDigitos } from "@/lib/importacao";
 import { pode } from "@/lib/permissoes";
 import { sincronizarTarefaRenovacao } from "@/lib/tarefas";
+import { telefoneParaGravar } from "@/lib/whatsapp/telefone";
 
 const CAMPOS_EDITAVEIS = [
   "nome",
@@ -141,6 +142,13 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   if (pastaDriveUrl !== undefined && pastaDriveUrl !== null && !pareceUrl(pastaDriveUrl as string)) {
     return NextResponse.json({ erro: "pastaDriveUrl deve ser uma URL válida" }, { status: 400 });
   }
+  // Telefone (§10.21): valida e grava em E.164 sem "+". Valor igual ao já
+  // gravado passa sem validar, para não travar a edição de outros campos de
+  // quem tem telefone antigo fora do padrão.
+  const telefone = body.telefone !== undefined ? telefoneParaGravar(body.telefone, paciente.telefone) : undefined;
+  if (telefone && !telefone.ok) {
+    return NextResponse.json({ erro: telefone.erro }, { status: 400 });
+  }
   if (body.statusGeral !== undefined && !STATUS_GERAL_VALIDOS.includes(body.statusGeral)) {
     return NextResponse.json({ erro: "statusGeral inválido" }, { status: 400 });
   }
@@ -157,6 +165,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   if (body.cpf !== undefined) {
     data.cpf = soDigitos(String(body.cpf ?? "")) || null;
   }
+  if (telefone?.ok) data.telefone = telefone.valor;
 
   // Troca manual de status é reversível e não mexe em sessões: só atualiza o
   // rótulo e o carimbo de finalização (limpo quando sai de FINALIZADO).

@@ -1,5 +1,6 @@
 import { parsePhoneNumberFromString } from "libphonenumber-js/max";
 import { ehNumeroTesteLead } from "@/lib/whatsapp/canal";
+import { analisarTelefone } from "@/lib/whatsapp/telefone";
 
 // Primeira mensagem para leads da planilha do ManyChat (ARCHITECTURE.md
 // §10.17). Arquivo sem Prisma e sem Google de propósito: só regras puras,
@@ -26,9 +27,19 @@ export const STATUS_INVALIDO = "NÚMERO INVÁLIDO";
 export const STATUS_DUPLICADO = "DUPLICADO";
 export const STATUS_SEM_WHATSAPP = "SEM WHATSAPP";
 export const STATUS_FALHA_ENVIO = "FALHA NO ENVIO";
+// Modelo de Marketing (primeiro_contato_lead) não é entregue a números dos EUA
+// (pausa da Meta para +1, erro 131049). Não envia e não reenvia (§10.21).
+export const STATUS_MARKETING_EUA = "MARKETING INDISPONÍVEL EUA";
 
 // Erro da Meta para destinatário sem WhatsApp ("Message undeliverable").
 export const ERRO_META_SEM_WHATSAPP = 131026;
+// Erro da Meta para Marketing não entregue ("healthy ecosystem engagement"),
+// que inclui a pausa de Marketing para números dos EUA.
+export const ERRO_META_MARKETING_NAO_ENTREGUE = 131049;
+
+export function ehNumeroEua(e164: string): boolean {
+  return parsePhoneNumberFromString(`+${e164.replace(/\D/g, "")}`)?.country === "US";
+}
 
 // Travas por env. ATIVO: só "true" liga (ausente = desligado). SOMENTE_TESTE:
 // só "false" libera para todos (ausente = só números de teste).
@@ -43,26 +54,17 @@ export function flagsLeadsPlanilha(env: Record<string, string | undefined>): {
 }
 
 // Telefone da planilha → E.164 só com dígitos (sem "+"), ou null se inválido.
-// - sem "+" e com 10–11 dígitos: tratado como Brasil sem código de país; só
-//   aceita celular válido;
-// - qualquer outro: lido como número com código de país (55 ou outro); aceita
-//   celular válido daquele país (FIXED_LINE_OR_MOBILE conta como celular: é o
-//   tipo de países como EUA, onde fixo e celular não se distinguem).
+// Mesmas regras do resto do sistema (analisarTelefone, §10.21): com "+" mantém
+// o país; sem código e com 10–11 dígitos é Brasil, ou o país do código se não
+// for número brasileiro válido (ex.: 14073081482, EUA). Só aceita celular
+// (FIXED_LINE_OR_MOBILE conta como celular: é o tipo de países como EUA, onde
+// fixo e celular não se distinguem).
 export function validarTelefoneLead(bruto: unknown): string | null {
   if (bruto === null || bruto === undefined) return null;
-  const texto = String(bruto).trim();
-  const digitos = texto.replace(/\D/g, "");
-  if (!digitos) return null;
-
-  if (!texto.startsWith("+") && (digitos.length === 10 || digitos.length === 11)) {
-    const numero = parsePhoneNumberFromString(digitos, "BR");
-    return numero?.isValid() && numero.getType() === "MOBILE" ? numero.number.slice(1) : null;
-  }
-
-  const numero = parsePhoneNumberFromString(`+${digitos}`);
-  if (!numero?.isValid()) return null;
-  const tipo = numero.getType();
-  return tipo === "MOBILE" || tipo === "FIXED_LINE_OR_MOBILE" ? numero.number.slice(1) : null;
+  const analisado = analisarTelefone(String(bruto));
+  if (!analisado?.valido) return null;
+  const tipo = parsePhoneNumberFromString(`+${analisado.e164}`)?.getType();
+  return tipo === "MOBILE" || tipo === "FIXED_LINE_OR_MOBILE" ? analisado.e164 : null;
 }
 
 // Chave de comparação para duplicados: celular BR com nono dígito
@@ -185,6 +187,13 @@ export function planejarLeads(params: {
       continue;
     }
 
+    if (ehNumeroEua(tel)) {
+      // O modelo é de Marketing: a Meta não entrega para os EUA.
+      plano.marcacoes.push({ linha: l.linha, texto: STATUS_MARKETING_EUA });
+      vistos.add(chave);
+      continue;
+    }
+
     const nome = nomeParaModelo(l.nome, l.username);
     if (!nome) {
       plano.pulados.push({ linha: l.linha, motivo: "sem_nome" });
@@ -203,11 +212,16 @@ export function planejarLeads(params: {
 // Status do webhook da Meta → texto da coluna H. Só "failed" muda a planilha.
 export function textoColunaParaStatus(status: {
   status?: string;
+  recipient_id?: string;
   errors?: { code?: number | string }[];
 }): string | null {
   if (status.status !== "failed") return null;
   const codigos = (status.errors ?? []).map((e) => Number(e.code));
-  return codigos.includes(ERRO_META_SEM_WHATSAPP) ? STATUS_SEM_WHATSAPP : STATUS_FALHA_ENVIO;
+  if (codigos.includes(ERRO_META_SEM_WHATSAPP)) return STATUS_SEM_WHATSAPP;
+  if (codigos.includes(ERRO_META_MARKETING_NAO_ENTREGUE) && status.recipient_id && ehNumeroEua(status.recipient_id)) {
+    return STATUS_MARKETING_EUA;
+  }
+  return STATUS_FALHA_ENVIO;
 }
 
 // Corpo do modelo aprovado primeiro_contato_lead ({{1}} = nome, {{2}} = CTA).
