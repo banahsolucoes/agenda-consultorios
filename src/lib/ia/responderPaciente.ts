@@ -137,7 +137,9 @@ export async function carregarDadosPaciente(pacienteId: string, agora: Date): Pr
 async function responder(params: ResponderPacienteParams): Promise<void> {
   const { conversaId, mensagemId, wamidEntrada, telefone, pacienteId, canal } = params;
 
-  if (wamidEntrada) await enviarDigitando(canal, wamidEntrada);
+  // Sem "digitando..." na chegada: só antes de cada mensagem que vai sair
+  // (laço de envio abaixo). Trava (equipe nas últimas 24h, encaminhamento
+  // pendente, janela) ou resposta vazia da IA → nenhum "digitando...".
   await esperar(ESPERA_RAJADA_MS);
 
   const agora = new Date();

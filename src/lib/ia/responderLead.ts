@@ -126,8 +126,10 @@ async function estadoAtual(conversaId: string) {
 async function responder(params: ResponderLeadParams): Promise<void> {
   const { conversaId, mensagemId, wamidEntrada, telefone, nomeContato, canal, palavraCta, origem } = params;
 
-  // "digitando..." já na chegada, antes da espera da rajada e da IA.
-  if (wamidEntrada) await enviarDigitando(canal, wamidEntrada);
+  // Sem "digitando..." na chegada: ele só aparece em enviarSaida, antes de
+  // cada mensagem que de fato vai sair. Se alguma trava (rajada, estado,
+  // janela, limite) ou a própria IA decidir não responder, a pessoa não vê
+  // "digitando..." sem resposta.
 
   // Rajada: espera e só segue se esta ainda for a última mensagem de entrada.
   await esperar(ESPERA_RAJADA_MS);

@@ -104,13 +104,37 @@ describe("responderMensagemPaciente", () => {
     expect(notificacao.enviarNotificacaoHumano).toHaveBeenCalled();
   });
 
-  it("equipe escreveu nas últimas 24h: não chama a IA", async () => {
+  it("equipe escreveu nas últimas 24h: não chama a IA nem mostra \"digitando\"", async () => {
     prisma.mensagemWhatsapp.findMany.mockImplementation(async () =>
-      historico([{ id: "s2", direcao: "saida", texto: "oi Rosi", tipo: "text", respondidaPorIa: false, criadoEm: atras(30) }])
+      historico([{ id: "s2", direcao: "saida", texto: "", tipo: "audio", respondidaPorIa: false, criadoEm: atras(60 * 10) }])
     );
     await responderMensagemPaciente(params);
     expect(anthropic.create).not.toHaveBeenCalled();
     expect(envio.enviarMensagemLivre).not.toHaveBeenCalled();
+    expect(envio.enviarDigitando).not.toHaveBeenCalled();
+  });
+
+  it("\"digitando\" só antes de cada mensagem que sai, nunca na chegada", async () => {
+    const ordem: string[] = [];
+    envio.enviarDigitando.mockImplementation(async () => void ordem.push("digitando"));
+    envio.enviarMensagemLivre.mockImplementation(async (_t: string, texto: string) => {
+      ordem.push(texto);
+      return { sucesso: true, wamid: "w" };
+    });
+    anthropic.create.mockImplementation(async () => {
+      ordem.push("ia");
+      return { stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify({ mensagens: ["um", "dois"], passarParaHumano: null }) }] };
+    });
+    await responderMensagemPaciente(params);
+    expect(ordem).toEqual(["ia", "digitando", "um", "digitando", "dois"]);
+    expect(envio.enviarDigitando).toHaveBeenCalledWith(canal, "wamid.e2");
+  });
+
+  it("IA decide não responder (lista vazia) ou trava de rajada: nenhum \"digitando\"", async () => {
+    respostaModelo({ mensagens: [], passarParaHumano: null });
+    await responderMensagemPaciente(params);
+    await responderMensagemPaciente({ ...params, mensagemId: "e1" });
+    expect(envio.enviarDigitando).not.toHaveBeenCalled();
   });
 
   it("aviso de 30 min nas últimas 24h não cala a IA (mensagem automática)", async () => {

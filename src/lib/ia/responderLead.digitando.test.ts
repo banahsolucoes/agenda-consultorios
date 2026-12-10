@@ -1,0 +1,87 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// "digitando..." do modo LEAD: só antes de uma mensagem que vai sair. Travas
+// que calam a IA depois da rajada não podem deixar "digitando" sem resposta.
+
+const prisma = vi.hoisted(() => ({
+  conversaWhatsapp: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
+  mensagemWhatsapp: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn() },
+}));
+const envio = vi.hoisted(() => ({
+  enviarDigitando: vi.fn(),
+  enviarMensagemLivre: vi.fn(),
+  enviarBotoes: vi.fn(),
+  enviarDocumento: vi.fn(),
+}));
+const anthropic = vi.hoisted(() => ({ create: vi.fn() }));
+
+vi.mock("@/lib/prisma", () => ({ prisma }));
+vi.mock("@/lib/whatsapp/enviarMensagem", () => envio);
+vi.mock("@/lib/ia/responderWhatsapp", () => ({ MODELO: "modelo-teste", enviarNotificacaoHumano: vi.fn() }));
+vi.mock("@anthropic-ai/sdk", () => ({
+  default: class {
+    messages = { create: anthropic.create };
+  },
+}));
+vi.mock("@/lib/ia/leadRegras", async (original) => ({
+  ...(await original<typeof import("@/lib/ia/leadRegras")>()),
+  ESPERA_RAJADA_MS: 0,
+  tempoDigitacaoMs: () => 0,
+}));
+
+import { responderMensagemLead } from "./responderLead";
+
+const canal = { tipo: "LEAD" as const, canalId: "canal1", clinicaId: "cli1", phoneNumberId: "1047", accessToken: "tok" };
+const params = { conversaId: "c1", mensagemId: "e1", wamidEntrada: "wamid.e1", telefone: "5511950329645", nomeContato: null, canal };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.stubEnv("WHATSAPP_IA_LEAD_ATIVA", "true");
+  vi.stubEnv("WHATSAPP_IA_ATIVA", "");
+  prisma.conversaWhatsapp.findUnique.mockResolvedValue({ estado: "aberta", janelaAbertaAte: new Date(Date.now() + 3600_000) });
+  prisma.mensagemWhatsapp.findFirst.mockResolvedValue({ id: "e1" });
+  prisma.mensagemWhatsapp.findMany.mockResolvedValue([{ direcao: "entrada", texto: "oi", tipo: "text", respondidaPorIa: false }]);
+  envio.enviarMensagemLivre.mockResolvedValue({ sucesso: true, wamid: "w" });
+});
+
+describe("responderMensagemLead: digitando", () => {
+  it("conversa passou para humano durante a rajada: nenhum \"digitando\"", async () => {
+    prisma.conversaWhatsapp.findUnique.mockResolvedValue({ estado: "aguardando_humano", janelaAbertaAte: new Date(Date.now() + 3600_000) });
+    await responderMensagemLead(params);
+    expect(envio.enviarDigitando).not.toHaveBeenCalled();
+  });
+
+  it("chegou outra mensagem (rajada): nenhum \"digitando\" para esta", async () => {
+    prisma.mensagemWhatsapp.findFirst.mockResolvedValue({ id: "e2" });
+    await responderMensagemLead(params);
+    expect(envio.enviarDigitando).not.toHaveBeenCalled();
+  });
+
+  it("janela de 24h fechada: nenhum \"digitando\"", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    prisma.conversaWhatsapp.findUnique.mockResolvedValue({ estado: "aberta", janelaAbertaAte: new Date(Date.now() - 1000) });
+    await responderMensagemLead(params);
+    expect(envio.enviarDigitando).not.toHaveBeenCalled();
+    expect(anthropic.create).not.toHaveBeenCalled();
+  });
+
+  it("com resposta: \"digitando\" só depois da IA, antes da mensagem", async () => {
+    const ordem: string[] = [];
+    envio.enviarDigitando.mockImplementation(async () => void ordem.push("digitando"));
+    envio.enviarMensagemLivre.mockImplementation(async (_t: string, texto: string) => {
+      ordem.push(texto);
+      return { sucesso: true, wamid: "w" };
+    });
+    anthropic.create.mockImplementation(async () => {
+      ordem.push("ia");
+      return {
+        stop_reason: "end_turn",
+        content: [{ type: "text", text: JSON.stringify({ mensagens: [{ texto: "Olá!", botoes: [] }], posicaoMidiaKit: null, passarParaHumano: null, encerrar: false }) }],
+      };
+    });
+    await responderMensagemLead(params);
+    expect(ordem[0]).toBe("ia");
+    expect(ordem.slice(-2)).toEqual(["digitando", "Olá!"]);
+  });
+});

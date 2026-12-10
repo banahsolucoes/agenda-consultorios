@@ -475,7 +475,7 @@ Substitui o esqueleto do modo LEAD (§10.13). Mesmo cliente Anthropic, mesmo mod
 **Fluxo** (webhook → `processarMensagensLead` → `after(responderMensagemLead)`):
 
 1. O webhook grava as mensagens (§10.13) e agenda a IA **só para a última mensagem nova do lote**, se a IA estiver ligada e a conversa não estiver `aguardando_humano`/`fechada` (checagem antecipada, para não agendar à toa). Nome do contato: `value.contacts[0].profile.name`, se vier.
-2. **"Digitando..." na chegada**: a primeira coisa do `after()` é `enviarDigitando(canal, wamid)` com o wamid da última mensagem de entrada, antes da rajada e da IA (ver "Indicador de digitação" abaixo).
+2. **Sem "digitando..." na chegada** (até 2026-12-10 era enviado aqui): o indicador só aparece no passo 9, antes de cada mensagem que de fato sai. Assim, se a rajada, uma trava ou a própria IA decidir não responder, a pessoa não vê "digitando..." sem resposta.
 3. **Rajada**: espera 4s (`ESPERA_RAJADA_MS`). Só segue se a mensagem que disparou ainda for a última `entrada` da conversa (ordem `criadoEm desc, id desc`); se chegou outra, a chamada mais nova é que responde e as anteriores entram no histórico. Flag e estado são checados de novo aqui (`motivoParaNaoResponder`).
 4. **Teto**: se a conversa já tem 40 respostas da IA (`MAX_RESPOSTAS_IA_POR_CONVERSA`), passa para humano com resumo "limite de mensagens da IA", sem chamar a IA. Uma "resposta" é um bloco de mensagens de saída da IA seguidas (`contarRespostasIa`), contado a partir do histórico, sem coluna nova.
 5. Janela de 24h fechada → não responde (só loga).
@@ -488,7 +488,7 @@ Substitui o esqueleto do modo LEAD (§10.13). Mesmo cliente Anthropic, mesmo mod
 
 **Posição do mídia kit** (`normalizarSaidaLead` → `posicaoMidiaKit`, `planejarEnvios`): cada mensagem pode ter `enviarMidiaKitDepois: true` e o PDF sai logo depois dela, antes das seguintes (roteiro: a frase "Esse é o material de apresentação..." da etapa 6, o PDF e depois o convite da etapa 7). Vale a primeira marca; um PDF por resposta. Sem marca válida, mas com o campo antigo `enviarMidiaKit: true` no topo (fora do schema atual, aceito por compatibilidade) ou com a marca numa mensagem descartada (vazia ou além da 5ª), o PDF sai **antes da última** mensagem. A instrução de formato enviada à IA no bloco de contexto (`montarContexto`) explica o campo.
 
-**Indicador de digitação** (`enviarDigitando`): `POST /{phone_number_id}/messages` com `{ messaging_product, status: "read", message_id: <wamid da entrada>, typing_indicator: { type: "text" } }`, mesma versão da Graph API (`v25.0`) e credenciais do canal. Marca a mensagem como lida e mostra "digitando..." (some ao chegar a próxima mensagem ou em ~25s). Timeout de 5s; falha só gera log e nunca impede o envio. Chamado na chegada (passo 2) e antes de **cada** envio da resposta, seguido de uma espera `tempoDigitacaoMs`: 45 ms por caractere do texto (contando emoji como 1), mínimo 2s, máximo 7s; documento, 3s fixos. Isso substituiu a pausa fixa de 1,5s entre mensagens.
+**Indicador de digitação** (`enviarDigitando`): `POST /{phone_number_id}/messages` com `{ messaging_product, status: "read", message_id: <wamid da entrada>, typing_indicator: { type: "text" } }`, mesma versão da Graph API (`v25.0`) e credenciais do canal. Marca a mensagem como lida e mostra "digitando..." (some ao chegar a próxima mensagem ou em ~25s). Timeout de 5s; falha só gera log e nunca impede o envio. Chamado só antes de **cada** envio da resposta (2026-12-10: deixou de ser chamado na chegada, porque trava ou IA que decide não responder deixavam "digitando..." sem resposta; vale para os modos lead e paciente), seguido de uma espera `tempoDigitacaoMs`: 45 ms por caractere do texto (contando emoji como 1), mínimo 2s, máximo 7s; documento, 3s fixos. Isso substituiu a pausa fixa de 1,5s entre mensagens.
 
 **Entrada de botões**: já tratada por `extrairTextoMensagem` desde o §10.3: `interactive` (`button_reply.title`/`list_reply.title`) e `button` (`button.text`) são gravados com o título como texto e, portanto, chegam à IA pelo histórico.
 
@@ -498,7 +498,6 @@ Substitui o esqueleto do modo LEAD (§10.13). Mesmo cliente Anthropic, mesmo mod
 
 | Etapa | Tempo |
 |---|---|
-| "digitando..." inicial | ~1s (até 5s com timeout) |
 | Rajada | 4s |
 | Consultas ao banco | ~1s |
 | IA (timeout 20s, 1 retry) | até ~41s |
