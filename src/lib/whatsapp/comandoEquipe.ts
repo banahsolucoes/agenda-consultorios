@@ -102,6 +102,7 @@ export function normalizarInterpretacao(bruto: unknown): InterpretacaoComando {
 
 export interface SessaoCandidata {
   id: string;
+  pacienteId?: string | null;
   inicio: Date;
   duracaoMin: number;
   nome: string;

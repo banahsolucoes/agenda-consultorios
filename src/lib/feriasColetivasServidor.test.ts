@@ -130,6 +130,7 @@ describe("aplicarFerias", () => {
       lembrete30EnviadoEm: null,
       linkMeetEnvioPrevistoEm: null,
       linkMeetEnviadoEm: null,
+      sessaoComecandoEnviadoEm: null,
       googleSyncStatus: "PENDENTE",
     });
     // REAGENDADA continua REAGENDADA: o update nunca mexe no status.

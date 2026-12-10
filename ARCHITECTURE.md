@@ -833,6 +833,22 @@ O inbox mostra um separador "— conversa de teste zerada em … —" no ponto d
 
 **Testes**: `zerarTeste.test.ts`, `conversas/[id]/zerar-teste/route.test.ts`, `responderPaciente.test.ts`, `responderLead.digitando.test.ts`.
 
+### 10.25 Aviso "sessão começando" — 2 min antes da sessão online (2026-12-10)
+
+Pelo número do consultório, **sempre pelo modelo de Utilidade `sessao_comecando`** (com ou sem janela de 24h, para o botão do Meet aparecer sempre), cerca de 2 minutos antes de cada sessão online confirmada.
+
+**Modelo** (Utilidade, pt_BR, a cadastrar na Meta): corpo "Olá, {{1}}! Sua sessão já vai começar. Clique abaixo e aguarde a liberação para entrar na sala." ({{1}} = primeiro nome) + botão URL dinâmica "Entrar na sessão" → `https://meet.google.com/{{1}}` ({{1}} = código da reunião, `codigoReuniaoMeet`). Envio: `enviarTemplateCorpoBotaoUrl`.
+
+**Cron**: `GET /api/cron/whatsapp-sessao-comecando`, header `x-cron-secret` = `CRON_SECRET` (sem ele, 401), chamado **a cada 1 minuto** pelo cron-job.org (fora do `vercel.json`). Trava `WHATSAPP_SESSAO_COMECANDO_ATIVO` (só `"true"` liga; padrão desligado até a Meta aprovar o modelo). Resposta: `{ ok, ativo, avaliados, enviados, pulados[{agendamentoId, motivo}], falhas[] }`; falha de banco → 200 com `ok:false`.
+
+**Quem recebe** (`motivoPularSessaoComecando`, `src/lib/whatsapp/sessaoComecando.ts`; a query de `sessaoComecandoEnvio.ts` repete o filtro): início entre agora+1 e agora+3 min (inclusivo; cada sessão cai em 2–3 execuções), status AGENDADA (cancelada e REAGENDADA de fora), `confirmada` (✅), não arquivada, com paciente (mentoria de fora), `sessaoComecandoEnviadoEm` vazio, telefone válido, **online** (`modalidadeSessao`: tipo da sessão, senão do paciente) e `linkMeet` no padrão `https://meet.google.com/<código>`. Sem link ou link fora do padrão → não envia, `console.warn` e log de auditoria `WHATSAPP_SESSAO_COMECANDO_SEM_LINK`, uma vez por sessão e horário.
+
+**Uma vez por sessão**: reserva atômica em `Agendamento.sessaoComecandoEnviadoEm` (`updateMany` com `sessaoComecandoEnviadoEm: null` e o mesmo `inicio`) antes de enviar; recusa da Meta desfaz a reserva (nova tentativa na execução seguinte, se ainda na janela). O campo zera quando o início muda (`camposAoMudarInicio`, junto com ✅ e os demais envios). Migração `20261210130000_sessao_comecando`.
+
+**Histórico**: gravado como `MensagemWhatsapp` saída `tipo "sessao_comecando"`, com `agendamentoId`, na conversa LEAD do paciente no canal do consultório (`gravarSaidaNaConversaDoPaciente`, `src/lib/whatsapp/historicoConsultorio.ts`, o mesmo usado pelo aviso de sala §10.23; cria a conversa se não existir). É saída automática (`TIPOS_SAIDA_AUTOMATICA`): não conta como "equipe escreveu" e não cala nem a IA do lead nem a do paciente.
+
+**Testes**: `sessaoComecando.test.ts`, `sessaoComecandoEnvio.test.ts`, `api/cron/whatsapp-sessao-comecando/route.test.ts`.
+
 ## 11. Módulo Mentoria
 
 ### 10.1 Visão geral

@@ -360,6 +360,10 @@ model Agendamento {
   // zeram quando o início muda (camposAoMudarInicio).
   linkMeetEnvioPrevistoEm   DateTime?
   linkMeetEnviadoEm         DateTime?
+  // Aviso "sessão começando" 2 min antes da sessão online confirmada
+  // (§10.25): marcado no envio (idempotência); zera quando o início muda
+  // (camposAoMudarInicio).
+  sessaoComecandoEnviadoEm  DateTime?
   criadoEm                  DateTime                  @default(now())
   updatedAt                 DateTime                  @default(now()) @updatedAt
 

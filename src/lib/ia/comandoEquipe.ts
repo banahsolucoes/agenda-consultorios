@@ -11,6 +11,7 @@ import { limitesDoDiaSP } from "@/lib/whatsapp/confirmacaoDiaEnvio";
 import { conversaJanelaAberta } from "@/lib/whatsapp/linksDia";
 import { enviarMensagemLivre, enviarTemplateCorpo, enviarTemplateCorpoBotaoUrl } from "@/lib/whatsapp/enviarMensagem";
 import type { CanalWhatsAppResolvido } from "@/lib/whatsapp/canal";
+import { gravarSaidaNaConversaDoPaciente } from "@/lib/whatsapp/historicoConsultorio";
 import {
   AVISO_REPETIDO_MS,
   ESTADO_COMANDO_PENDENTE,
@@ -88,6 +89,7 @@ export async function carregarSessoesDeHoje(clinicaId: string, agora: Date): Pro
     },
     select: {
       id: true,
+      pacienteId: true,
       inicio: true,
       duracaoMin: true,
       linkMeet: true,
@@ -100,6 +102,7 @@ export async function carregarSessoesDeHoje(clinicaId: string, agora: Date): Pro
     .filter((s) => s.paciente)
     .map((s) => ({
       id: s.id,
+      pacienteId: s.pacienteId,
       inicio: s.inicio,
       duracaoMin: s.duracaoMin,
       nome: s.paciente!.nome,
@@ -265,11 +268,13 @@ async function avisarPaciente(p: {
   }
 
   try {
-    await gravarNoHistoricoPaciente({
+    await gravarSaidaNaConversaDoPaciente({
       clinicaId,
       canalWhatsAppId: canal.canalId,
+      pacienteId: sessao.pacienteId ?? null,
       telefones: [conversaAberta?.modo === "LEAD" ? conversaAberta.telefone : null, resultado.waId ?? null, telefone],
       texto: plano.texto,
+      tipo: TIPO_MENSAGEM_AVISO_SALA,
       wamid: resultado.wamid ?? null,
       agendamentoId: sessao.id,
     });
@@ -284,46 +289,6 @@ async function avisarPaciente(p: {
   );
   console.log("[comando equipe] aviso de sala enviado", { agendamentoId: sessao.id, via: plano.via });
   return textoConfirmacaoEquipe(sessao.nome, plano);
-}
-
-// Conversa LEAD da paciente no canal do consultório (mesma escolha dos links
-// do dia, linksDiaEnvio.ts); não existindo, cria.
-async function gravarNoHistoricoPaciente(p: {
-  clinicaId: string;
-  canalWhatsAppId: string;
-  telefones: (string | null)[];
-  texto: string;
-  wamid: string | null;
-  agendamentoId: string;
-}) {
-  const telefones = [...new Set(p.telefones.filter((t): t is string => !!t))];
-  const base = { clinicaId: p.clinicaId, modo: "LEAD", canalWhatsAppId: p.canalWhatsAppId };
-  const agora = new Date();
-  let conversa: { id: string } | null = null;
-  for (const telefone of telefones) {
-    conversa = await prisma.conversaWhatsapp.findFirst({ where: { ...base, telefone }, select: { id: true } });
-    if (conversa) break;
-  }
-  if (!conversa) {
-    const agendamento = await prisma.agendamento.findUnique({ where: { id: p.agendamentoId }, select: { pacienteId: true } });
-    conversa = await prisma.conversaWhatsapp.create({
-      data: { ...base, telefone: telefones[0], pacienteId: agendamento?.pacienteId ?? null, janelaAbertaAte: null, ultimaMensagemEm: agora },
-      select: { id: true },
-    });
-  } else {
-    await prisma.conversaWhatsapp.update({ where: { id: conversa.id }, data: { ultimaMensagemEm: agora } });
-  }
-  await prisma.mensagemWhatsapp.create({
-    data: {
-      conversaId: conversa.id,
-      direcao: "saida",
-      texto: p.texto,
-      tipo: TIPO_MENSAGEM_AVISO_SALA,
-      respondidaPorIa: false,
-      wamid: p.wamid,
-      agendamentoId: p.agendamentoId,
-    },
-  });
 }
 
 // Resposta à equipe: a janela do número da equipe está aberta (acabou de

@@ -1,5 +1,6 @@
 // Regra de negócio (ARCHITECTURE.md §5 / §10.18): sessão que muda de
-// data/horário perde a confirmação. Usada por TODO ponto que altera
+// data/horário perde a confirmação e as marcas de envio (confirmação do dia,
+// aviso de 30 min, link do Meet automático, sessão começando §10.25). Usada por TODO ponto que altera
 // Agendamento.inicio, no mesmo update:
 //   - sessoes/[id] PATCH (mover "esta" e "esta e as futuras", inclui arrastar na agenda)
 //   - pacientes/[id]/empurrar
@@ -18,6 +19,7 @@ export interface CamposPerdaConfirmacao {
   lembrete30EnviadoEm: null;
   linkMeetEnvioPrevistoEm: null;
   linkMeetEnviadoEm: null;
+  sessaoComecandoEnviadoEm: null;
 }
 
 export function inicioMudou(inicioAntigo: Date, inicioNovo: Date): boolean {
@@ -38,5 +40,6 @@ export function camposAoMudarInicio(
     lembrete30EnviadoEm: null,
     linkMeetEnvioPrevistoEm: null,
     linkMeetEnviadoEm: null,
+    sessaoComecandoEnviadoEm: null,
   };
 }
