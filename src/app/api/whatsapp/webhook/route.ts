@@ -15,6 +15,7 @@ import { houveLembrete30minRecente } from "@/lib/whatsapp/lembrete30minEnvio";
 import { ORIGEM_LEAD_PLANILHA } from "@/lib/whatsapp/leadsPlanilha";
 import { processarStatusLeadsPlanilha } from "@/lib/whatsapp/leadsPlanilhaEnvio";
 import { planejarRespostaConfirmacaoDia } from "@/lib/whatsapp/confirmacaoDiaEnvio";
+import { ehNumeroAvisoEquipe, falhasDeAvisoEquipe } from "@/lib/whatsapp/avisoEquipe";
 import {
   classificarCanal,
   decidirModo,
@@ -465,7 +466,17 @@ export async function POST(req: NextRequest) {
         const telefone: string = value.messages[0]?.from ?? value.contacts?.[0]?.wa_id ?? "";
         if (telefone) {
           const modo = decidirModo(canal, telefone, parseNumerosTeste(process.env.WHATSAPP_LEAD_TESTE_NUMEROS));
-          if (modo === "LEAD") {
+          if (canal.tipo === "AGENDA" && ehNumeroAvisoEquipe(telefone)) {
+            // Número que recebe os avisos da equipe escrevendo para o número
+            // da agenda (ex.: respondendo um aviso): só grava, o que renova a
+            // janela de 24h dos avisos em texto livre. Nenhuma IA: a IA da
+            // agenda poderia confirmar sessão de quem é paciente e a IA do lead
+            // responderia como se fosse lead (o número pode estar também em
+            // WHATSAPP_LEAD_TESTE_NUMEROS). No canal do consultório o número
+            // segue o fluxo normal.
+            await gravarMensagensEntrada(clinicaId, telefone, value.messages, { modo, canalWhatsAppId: null });
+            console.log("[whatsapp webhook] mensagem do número de aviso da equipe gravada, sem IA", { modo });
+          } else if (modo === "LEAD") {
             const nomeContato: string | null = value.contacts?.[0]?.profile?.name?.trim() || null;
             await processarMensagensLead(clinicaId, telefone, value.messages, canal, nomeContato);
           } else {
@@ -477,6 +488,13 @@ export async function POST(req: NextRequest) {
 
     if (value?.statuses) {
       console.log("[whatsapp webhook] status de entrega recebido", JSON.stringify(value.statuses));
+      // Aviso à equipe não entregue (ex.: 131047, janela de 24h fechada):
+      // erro visível no log, porque o envio em si voltou 200.
+      if (canal.tipo === "AGENDA" && Array.isArray(value.statuses)) {
+        for (const falha of falhasDeAvisoEquipe(value.statuses)) {
+          console.error("[aviso equipe] FALHA NA ENTREGA do aviso à equipe (status da Meta)", falha);
+        }
+      }
       // Falha de entrega do modelo da planilha → coluna H (§10.17). Só no
       // canal do consultório, que é por onde o modelo sai.
       if (canal.tipo === "LEAD" && Array.isArray(value.statuses)) {

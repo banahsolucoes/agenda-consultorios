@@ -725,6 +725,40 @@ Botão **"Enviar links do dia"** na barra da agenda (`AgendaCalendario.tsx`), ao
 
 **Testes**: `linksDia.test.ts` (trava, cada motivo, tipo do paciente, parâmetros e `{{4}}`, texto exato do modelo, livre × modelo × pular, link fora do padrão, janela vencida, conversa pelo 9º dígito) e `linksDiaEnvio.test.ts` (prévia com via e motivos, consultas, envio livre com histórico LEAD, modelo com parâmetros e botão, modelo desligado, idempotência em dois cliques sequenciais e simultâneos, erro da Meta com reserva desfeita e lote seguindo, exceção, falha no histórico, canal ausente).
 
+### 10.20 Avisos à equipe — vários números e modelo fora da janela (2026-12-10)
+
+**Problema**: todos os avisos à equipe saem em texto livre pelo número da **agenda** (`WHATSAPP_PHONE_NUMBER_ID`). A Meta só entrega texto livre se o destinatário escreveu para esse número nas últimas 24h; fora disso o envio volta HTTP 200 e a falha (131047) chega depois, só no status do webhook. Nada era gravado nem logado como erro. O número de notificação configurado não escrevia para o número da agenda desde 24/07/2026, então os avisos não chegavam.
+
+**Pontos que avisam a equipe** (todos passam por `enviarNotificacaoHumano(texto)` em `responderWhatsapp.ts` → `enviarAvisoEquipe` em `src/lib/whatsapp/avisoEquipe.ts`):
+
+| Onde | Quando |
+|---|---|
+| `responderWhatsapp.ts` `notificarHandoffHumano` | modo AGENDA: IA classificou REAGENDAR (transição para `aguardando_humano`) |
+| `responderLead.ts` `passarParaHumano` | modo LEAD: `passarParaHumano` da IA, limite de 40 respostas, promessa sem entrega (§10.14) |
+| `confirmacaoDiaEnvio.ts` `notificarSemResponder` / `notificarEquipe` | confirmação do dia: resposta não reconhecida, horário mudou, NÃO, reagendamento pedido |
+| `linkMeetAutoEnvio.ts` `avisarEquipe` | link do Meet automático não enviado |
+| `POST /api/integracoes/google/avisar-responsavel` | botão "Avisar responsável" (Google caiu); responde 502 se nenhum envio síncrono deu certo |
+
+**Envio** (`enviarAvisoEquipe`), para cada número de `WHATSAPP_TELEFONE_NOTIFICACAO_HUMANO` (lista separada por vírgula ou `;`, cada número com ou sem máscara, normalizado e sem repetidos):
+1. Janela aberta com o número da agenda (alguma `ConversaWhatsapp` sem `canalWhatsAppId`, telefone com ou sem o nono dígito, `janelaAbertaAte` no futuro) → texto livre completo.
+2. Janela fechada e `WHATSAPP_AVISO_EQUIPE_MODELO_ATIVO=true` → modelo de Utilidade `aviso_equipe_atendimento` (`pt_BR`; `{{1}}` nome, `{{2}}` telefone, `{{3}}` motivo = título + demais linhas numa linha só, sem quebras, até 300 caracteres; `parametrosModeloAviso` lê as linhas `Nome:`/`Paciente:`/`Clínica:` e `Telefone:` do texto). Se o modelo for recusado, tenta o texto livre.
+3. Janela fechada e modelo desligado (padrão) → tenta texto livre e loga `console.error` "[aviso equipe] janela de 24h FECHADA…".
+Falha síncrona → `[aviso equipe] FALHA ao enviar o aviso à equipe`. Falha assíncrona: o webhook, em status `failed` do número da agenda cujo `recipient_id` é um número de aviso, loga `[aviso equipe] FALHA NA ENTREGA do aviso à equipe (status da Meta)` com código e título (`falhasDeAvisoEquipe`). Os avisos não são gravados em `MensagemWhatsapp`.
+
+**Número de aviso escrevendo para o número da agenda**: só grava a mensagem (renova a janela de 24h dos avisos) e não chama IA nenhuma, mesmo se o número também estiver em `WHATSAPP_LEAD_TESTE_NUMEROS` (senão a IA do lead responderia, ou a IA da agenda poderia confirmar sessão de quem também é paciente). No canal do consultório o número segue o fluxo normal (lead de teste).
+
+**Modelo a cadastrar na WABA do número da agenda** (categoria Utilidade, `pt_BR`, nome `aviso_equipe_atendimento`):
+```
+Aviso do sistema da agenda: um atendimento precisa da equipe.
+Contato: {{1}}
+Telefone: {{2}}
+Motivo: {{3}}
+Responda pelo inbox da agenda.
+```
+Depois de aprovado, ligar `WHATSAPP_AVISO_EQUIPE_MODELO_ATIVO=true`.
+
+**Testes**: `avisoEquipe.test.ts`.
+
 ## 11. Módulo Mentoria
 
 ### 10.1 Visão geral

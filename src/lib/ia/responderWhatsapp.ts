@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { prisma } from "@/lib/prisma";
 import { formatarDataCurtaSP, formatarHoraSP } from "@/lib/timezone";
 import { getProvider } from "@/lib/whatsapp/provider";
+import { enviarAvisoEquipe } from "@/lib/whatsapp/avisoEquipe";
 
 // Exportado para a IA do modo LEAD (responderLead.ts) usar o mesmo modelo.
 export const MODELO = "claude-haiku-4-5";
@@ -196,20 +197,12 @@ async function notificarHandoffHumano(params: {
   await enviarNotificacaoHumano(texto);
 }
 
-// Envia um aviso de texto para WHATSAPP_TELEFONE_NOTIFICACAO_HUMANO pelo
-// número da agenda. Usado pelo handoff do modo AGENDA (acima) e do modo LEAD
-// (responderLead.ts). Nunca lança.
+// Aviso à equipe para WHATSAPP_TELEFONE_NOTIFICACAO_HUMANO (um ou mais
+// números, separados por vírgula), pelo número da agenda. Texto livre com a
+// janela de 24h aberta; fora dela, modelo aviso_equipe_atendimento quando
+// WHATSAPP_AVISO_EQUIPE_MODELO_ATIVO=true (ver whatsapp/avisoEquipe.ts).
+// Usado pelo handoff dos modos AGENDA e LEAD, confirmação do dia e link do
+// Meet. O texto segue "⚠️ Título\nNome: …\nTelefone: …\n…". Nunca lança.
 export async function enviarNotificacaoHumano(texto: string): Promise<void> {
-  const numeroHumano = process.env.WHATSAPP_TELEFONE_NOTIFICACAO_HUMANO;
-  if (!numeroHumano) {
-    console.error(
-      "[whatsapp ia] WHATSAPP_TELEFONE_NOTIFICACAO_HUMANO não configurado — notificação de handoff não enviada"
-    );
-    return;
-  }
-
-  const resultado = await getProvider().enviarMensagemLivre(numeroHumano, texto);
-  if (!resultado.ok) {
-    console.error("[whatsapp ia] falha ao notificar handoff humano:", resultado.erro);
-  }
+  await enviarAvisoEquipe(texto);
 }
