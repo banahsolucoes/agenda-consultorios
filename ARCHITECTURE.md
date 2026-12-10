@@ -802,6 +802,23 @@ Paciente com cadastro **ATIVO** escrevendo no número do consultório passa a se
 
 **Testes**: `pacienteRegras.test.ts`, `responderPaciente.test.ts`.
 
+### 10.23 Comandos da equipe pelo WhatsApp do consultório (2026-12-10)
+
+Números de `WHATSAPP_NUMEROS_EQUIPE` (lista por vírgula; comparação ignora o 9º dígito) escrevendo ao número do consultório viram **comandos**: conversa `modo "EQUIPE"` (fora do Funil, da IA do lead e do modo paciente). No número da AGENDA, mensagem desses números só é gravada, sem IA (como os números de aviso, §10.20). Ecos do celular para eles também vão para a conversa EQUIPE.
+
+**Fluxo** (`processarMensagensEquipe` no webhook → `processarComandoEquipe` em `src/lib/ia/comandoEquipe.ts`, via after()):
+1. Só a última mensagem do lote. A IA (`prompts/comandos-equipe.md`, saída `INTERPRETACAO_SCHEMA`) **só classifica**: `AVISAR_NA_SALA` | `ESCOLHER_PACIENTE` (resposta a uma pergunta pendente: número da opção ou nome) | `NAO_ENTENDI`, mais o nome citado. Saída inválida = NAO_ENTENDI; falha da API → "Não consegui interpretar agora…", nada enviado.
+2. Quem escolhe a sessão é o código (`decidirComando`, `src/lib/whatsapp/comandoEquipe.ts`), entre as sessões de hoje AGENDADA/REAGENDADA, não arquivadas, com paciente: janela = em andamento ou começando em até 15 min. Nome citado casa por palavras inteiras, sem acento. **Envia só com uma sessão única e telefone válido**; nenhuma, mais de uma, nome sem sessão agora ou sem telefone → pergunta "Qual paciente devo avisar?" com lista numerada (sessões da janela ou restantes do dia). A pergunta fica pendente por 30 min (`estado "comando_pendente"` + log `WHATSAPP_COMANDO_PERGUNTA` com os ids na ordem listada); opção de sessão que saiu da agenda não envia.
+3. NAO_ENTENDI → "Não entendi, pode reformular?" e nada mais (log `WHATSAPP_COMANDO_NAO_ENTENDIDO`).
+4. Envio à paciente (`planejarAvisoSala`): "Olá, [primeiro nome]! A Dra. Pâmela já está na sala te esperando 😊" + "Link da sessão: …" se online com link. Janela da paciente aberta (qualquer conversa do canal, `conversaJanelaAberta`) → texto livre; fechada → modelo de Utilidade só com `WHATSAPP_AVISO_SALA_MODELO_ATIVO=true` (`aviso_dra_na_sala` com botão URL `https://meet.google.com/{{1}}`, ou `aviso_dra_na_sala_sem_link` para presencial/link fora do padrão); fechada e modelo desligado → não envia e explica à equipe. Aviso para a mesma sessão nos últimos 10 min não é repetido.
+5. Grava no histórico da paciente (conversa LEAD do canal, `tipo "aviso_sala"`, com `agendamentoId`; é saída automática em `TIPOS_SAIDA_AUTOMATICA`, não cala a IA paciente), log `WHATSAPP_AVISO_SALA` e responde à equipe "Avisei [nome] ✅" (gravado na conversa EQUIPE, `tipo "comando_equipe"`).
+
+**Modelos sugeridos** (Utilidade, pt_BR):
+- `aviso_dra_na_sala`: corpo "Olá, {{1}}! A Dra. Pâmela já está na sala te esperando 😊 Toque no botão abaixo para entrar na sessão." + botão URL "Entrar na sessão" → `https://meet.google.com/{{1}}`.
+- `aviso_dra_na_sala_sem_link`: corpo "Olá, {{1}}! A Dra. Pâmela já está na sala te esperando 😊".
+
+**Testes**: `src/lib/whatsapp/comandoEquipe.test.ts`, `src/lib/ia/comandoEquipe.test.ts`.
+
 ## 11. Módulo Mentoria
 
 ### 10.1 Visão geral

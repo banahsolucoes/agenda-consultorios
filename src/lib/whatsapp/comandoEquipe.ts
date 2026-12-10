@@ -1,0 +1,322 @@
+import { chaveTelefoneFunil } from "@/lib/funil";
+import { primeiroNome } from "@/lib/templatesMensagem";
+import { formatarHoraConfirmacaoDia } from "@/lib/whatsapp/confirmacaoDia";
+import { codigoReuniaoMeet } from "@/lib/whatsapp/lembrete30min";
+
+// Comandos da equipe pelo WhatsApp do consultório (ARCHITECTURE.md §10.23).
+// Regras puras, sem Prisma nem rede, testadas em comandoEquipe.test.ts. A IA
+// só interpreta o pedido (ação + nome ou número da opção); quem escolhe a
+// sessão é o código, e só com uma escolha única. A orquestração fica em
+// src/lib/ia/comandoEquipe.ts.
+
+type Env = Record<string, string | undefined>;
+
+// ConversaWhatsapp.modo da conversa de um número da equipe no canal do
+// consultório: fora do modo LEAD (Funil, IA do lead) e do modo paciente.
+export const MODO_EQUIPE = "EQUIPE";
+// ConversaWhatsapp.estado enquanto a pergunta "qual paciente?" espera resposta.
+export const ESTADO_COMANDO_PENDENTE = "comando_pendente";
+// MensagemWhatsapp.tipo: o aviso enviado à paciente e as respostas à equipe.
+export const TIPO_MENSAGEM_AVISO_SALA = "aviso_sala";
+export const TIPO_MENSAGEM_COMANDO_EQUIPE = "comando_equipe";
+// LogAuditoria.acao
+export const LOG_AVISO_SALA = "WHATSAPP_AVISO_SALA";
+export const LOG_COMANDO_PERGUNTA = "WHATSAPP_COMANDO_PERGUNTA";
+export const LOG_COMANDO_NAO_ENTENDIDO = "WHATSAPP_COMANDO_NAO_ENTENDIDO";
+
+// Modelos de Utilidade sugeridos (ainda não aprovados na Meta).
+export const TEMPLATE_AVISO_SALA = "aviso_dra_na_sala"; // botão URL https://meet.google.com/{{1}}
+export const TEMPLATE_AVISO_SALA_SEM_LINK = "aviso_dra_na_sala_sem_link"; // presencial ou link fora do padrão
+
+export const JANELA_PROXIMA_SESSAO_MIN = 15;
+export const VALIDADE_PERGUNTA_MS = 30 * 60 * 1000;
+export const AVISO_REPETIDO_MS = 10 * 60 * 1000;
+
+export const TEXTO_NAO_ENTENDI = "Não entendi, pode reformular?";
+
+// ---------------------------------------------------------------- números e flags
+
+// WHATSAPP_NUMEROS_EQUIPE: lista por vírgula, ponto e vírgula ou quebra de
+// linha; o número pode ter máscara.
+export function numerosEquipe(env: Env = process.env): string[] {
+  const chaves = new Set<string>();
+  for (const item of (env.WHATSAPP_NUMEROS_EQUIPE ?? "").split(/[,;\n]+/)) {
+    const chave = chaveTelefoneFunil(item.trim());
+    if (chave) chaves.add(chave);
+  }
+  return [...chaves];
+}
+
+// Compara pela chave do Funil, que ignora o 9º dígito do celular BR (o "from"
+// da Meta pode vir sem ele).
+export function ehNumeroEquipe(telefone: string, env: Env = process.env): boolean {
+  const chave = chaveTelefoneFunil(telefone);
+  return Boolean(chave) && numerosEquipe(env).includes(chave!);
+}
+
+export function avisoSalaModeloAtivo(env: Env = process.env): boolean {
+  return env.WHATSAPP_AVISO_SALA_MODELO_ATIVO === "true";
+}
+
+// ---------------------------------------------------------------- interpretação (saída da IA)
+
+export type AcaoComando = "AVISAR_NA_SALA" | "ESCOLHER_PACIENTE" | "NAO_ENTENDI";
+
+export interface InterpretacaoComando {
+  acao: AcaoComando;
+  paciente: string | null; // nome citado pela equipe, como foi escrito
+  opcao: number | null; // número escolhido na lista da pergunta
+}
+
+export const INTERPRETACAO_SCHEMA = {
+  type: "object",
+  properties: {
+    acao: { type: "string", enum: ["AVISAR_NA_SALA", "ESCOLHER_PACIENTE", "NAO_ENTENDI"] },
+    paciente: { anyOf: [{ type: "string" }, { type: "null" }] },
+    opcao: { anyOf: [{ type: "integer" }, { type: "null" }] },
+  },
+  required: ["acao", "paciente", "opcao"],
+  additionalProperties: false,
+} as const;
+
+// Saída inválida conta como "não entendi" (nunca age no escuro).
+export function normalizarInterpretacao(bruto: unknown): InterpretacaoComando {
+  const naoEntendi: InterpretacaoComando = { acao: "NAO_ENTENDI", paciente: null, opcao: null };
+  let dado: unknown = bruto;
+  if (typeof bruto === "string") {
+    try {
+      dado = JSON.parse(bruto);
+    } catch {
+      return naoEntendi;
+    }
+  }
+  if (!dado || typeof dado !== "object") return naoEntendi;
+  const o = dado as Record<string, unknown>;
+  if (o.acao !== "AVISAR_NA_SALA" && o.acao !== "ESCOLHER_PACIENTE" && o.acao !== "NAO_ENTENDI") return naoEntendi;
+  const paciente = typeof o.paciente === "string" && o.paciente.trim() ? o.paciente.trim() : null;
+  const opcao = typeof o.opcao === "number" && Number.isInteger(o.opcao) ? o.opcao : null;
+  return { acao: o.acao, paciente, opcao };
+}
+
+// ---------------------------------------------------------------- sessões candidatas
+
+export interface SessaoCandidata {
+  id: string;
+  inicio: Date;
+  duracaoMin: number;
+  nome: string;
+  telefone: string | null; // já validado (E.164) ou null
+  ehOnline: boolean | null;
+  linkMeet: string | null;
+}
+
+// Em andamento (começou e não terminou) ou começando nos próximos 15 min.
+export function sessoesNaJanela(sessoes: SessaoCandidata[], agora: Date): SessaoCandidata[] {
+  const t = agora.getTime();
+  return sessoes.filter(
+    (s) => s.inicio.getTime() <= t + JANELA_PROXIMA_SESSAO_MIN * 60_000 && s.inicio.getTime() + s.duracaoMin * 60_000 > t
+  );
+}
+
+// Sessões de hoje que ainda não terminaram (lista da pergunta quando não há
+// sessão agora).
+export function sessoesRestantesDoDia(sessoes: SessaoCandidata[], agora: Date): SessaoCandidata[] {
+  return sessoes.filter((s) => s.inicio.getTime() + s.duracaoMin * 60_000 > agora.getTime());
+}
+
+function semAcento(t: string): string {
+  return t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+}
+
+const PALAVRAS_IGNORADAS = new Set(["a", "o", "da", "de", "do", "das", "dos", "e", "paciente", "sra", "sr", "dona"]);
+
+function palavras(t: string): string[] {
+  return semAcento(t)
+    .split(/[^a-z0-9]+/)
+    .filter((p) => p.length > 0 && !PALAVRAS_IGNORADAS.has(p));
+}
+
+// Todas as palavras citadas precisam ser palavras inteiras do nome ("Ana" não
+// casa com "Anabela"; "Ana Souza" casa com "Ana Paula Souza").
+export function casaNome(citado: string, nomeCompleto: string): boolean {
+  const busca = palavras(citado);
+  if (busca.length === 0) return false;
+  const nome = new Set(palavras(nomeCompleto));
+  return busca.every((p) => nome.has(p));
+}
+
+// ---------------------------------------------------------------- decisão
+
+export type DecisaoComando =
+  | { tipo: "NAO_ENTENDI" }
+  | { tipo: "ENVIAR"; sessao: SessaoCandidata }
+  // candidatos vazio = nada a escolher (a pergunta não fica pendente)
+  | { tipo: "PERGUNTAR"; texto: string; candidatos: SessaoCandidata[] };
+
+function rotulo(s: SessaoCandidata): string {
+  return `${s.nome} — ${formatarHoraConfirmacaoDia(s.inicio)}${s.telefone ? "" : " (sem telefone)"}`;
+}
+
+export function textoPergunta(motivo: string, candidatos: SessaoCandidata[]): string {
+  const comTelefone = candidatos.filter((s) => s.telefone);
+  if (comTelefone.length === 0) return `${motivo} Não enviei nada.`;
+  return [
+    `${motivo} Qual paciente devo avisar?`,
+    ...comTelefone.map((s, i) => `${i + 1}) ${rotulo(s)}`),
+    "Responda com o número ou o nome.",
+  ].join("\n");
+}
+
+function perguntar(motivo: string, candidatos: SessaoCandidata[]): DecisaoComando {
+  const comTelefone = candidatos.filter((s) => s.telefone);
+  return { tipo: "PERGUNTAR", texto: textoPergunta(motivo, comTelefone), candidatos: comTelefone };
+}
+
+function unicaComTelefone(lista: SessaoCandidata[], hoje: SessaoCandidata[], agora: Date): DecisaoComando {
+  const s = lista[0];
+  if (s.telefone) return { tipo: "ENVIAR", sessao: s };
+  return perguntar(
+    `${s.nome} não tem telefone válido no cadastro.`,
+    sessoesRestantesDoDia(hoje, agora).filter((o) => o.id !== s.id)
+  );
+}
+
+// Decide o que fazer com o pedido. `hoje`: sessões a realizar de hoje (com
+// paciente); `pendentes`: candidatos da última pergunta ainda válida, na ordem
+// em que foram listados (null = nenhuma pergunta pendente). Envia só quando a
+// sessão é única; qualquer dúvida vira pergunta.
+export function decidirComando(p: {
+  interpretacao: InterpretacaoComando;
+  agora: Date;
+  hoje: SessaoCandidata[];
+  pendentes: SessaoCandidata[] | null;
+}): DecisaoComando {
+  const { interpretacao: i, agora, hoje, pendentes } = p;
+
+  if (i.acao === "NAO_ENTENDI") return { tipo: "NAO_ENTENDI" };
+
+  if (i.acao === "ESCOLHER_PACIENTE") {
+    if (!pendentes || pendentes.length === 0) return { tipo: "NAO_ENTENDI" };
+    if (i.opcao !== null) {
+      const s = pendentes[i.opcao - 1];
+      if (s && !s.id) return perguntar(`A opção ${i.opcao} saiu da agenda.`, pendentes);
+      if (s) return unicaComTelefone([s], hoje, agora);
+      return perguntar(`Não há opção ${i.opcao}.`, pendentes);
+    }
+    if (i.paciente) {
+      const naLista = pendentes.filter((s) => casaNome(i.paciente!, s.nome));
+      if (naLista.length === 1) return unicaComTelefone(naLista, hoje, agora);
+      const noDia = sessoesRestantesDoDia(hoje, agora).filter((s) => casaNome(i.paciente!, s.nome));
+      if (naLista.length === 0 && noDia.length === 1) return unicaComTelefone(noDia, hoje, agora);
+      if (naLista.length > 1 || noDia.length > 1) return perguntar(`Mais de uma paciente com "${i.paciente}".`, naLista.length > 1 ? naLista : noDia);
+      return perguntar(`Não encontrei "${i.paciente}" nas sessões de hoje.`, pendentes);
+    }
+    return perguntar("Não entendi qual paciente.", pendentes);
+  }
+
+  // AVISAR_NA_SALA
+  const janela = sessoesNaJanela(hoje, agora);
+  if (i.paciente) {
+    const naJanela = janela.filter((s) => casaNome(i.paciente!, s.nome));
+    if (naJanela.length === 1) return unicaComTelefone(naJanela, hoje, agora);
+    if (naJanela.length > 1) return perguntar(`Mais de uma sessão agora com "${i.paciente}".`, naJanela);
+    // Citou alguém sem sessão agora: pergunta, mesmo que o nome exista mais
+    // tarde no dia (o aviso é para quem está na hora).
+    const noDia = sessoesRestantesDoDia(hoje, agora).filter((s) => casaNome(i.paciente!, s.nome));
+    return perguntar(
+      `Não encontrei sessão de "${i.paciente}" agora nem nos próximos ${JANELA_PROXIMA_SESSAO_MIN} minutos.`,
+      noDia.length > 0 ? noDia : sessoesRestantesDoDia(hoje, agora)
+    );
+  }
+  if (janela.length === 1) return unicaComTelefone(janela, hoje, agora);
+  if (janela.length > 1) return perguntar("Há mais de uma sessão agora.", janela);
+  const restantes = sessoesRestantesDoDia(hoje, agora);
+  return perguntar(
+    restantes.length > 0
+      ? `Não encontrei sessão em andamento nem nos próximos ${JANELA_PROXIMA_SESSAO_MIN} minutos.`
+      : "Não há mais sessões hoje.",
+    restantes
+  );
+}
+
+// ---------------------------------------------------------------- envio à paciente
+
+export function textoAvisoSala(nome: string): string {
+  return `Olá, ${primeiroNome(nome)}! A Dra. Pâmela já está na sala te esperando 😊`;
+}
+
+export type PlanoAvisoSala =
+  | { via: "livre"; texto: string; semLink: boolean }
+  | { via: "modelo"; template: string; parametros: string[]; sufixoBotaoUrl: string | null; texto: string; semLink: boolean }
+  | { via: "nao_enviar"; motivo: string };
+
+// Janela aberta → texto livre (com o link, se online). Fechada → modelo de
+// Utilidade, só com WHATSAPP_AVISO_SALA_MODELO_ATIVO=true: com botão do Meet
+// se o link estiver no padrão, senão a variante sem link.
+export function planejarAvisoSala(p: { sessao: SessaoCandidata; janelaAberta: boolean; modeloAtivo: boolean }): PlanoAvisoSala {
+  const { sessao, janelaAberta, modeloAtivo } = p;
+  const base = textoAvisoSala(sessao.nome);
+  const link = sessao.ehOnline ? sessao.linkMeet?.trim() || null : null;
+  const semLink = Boolean(sessao.ehOnline) && !link;
+
+  if (janelaAberta) {
+    return { via: "livre", texto: link ? `${base}\n\nLink da sessão: ${link}` : base, semLink };
+  }
+  if (!modeloAtivo) {
+    return { via: "nao_enviar", motivo: `a janela de 24h está fechada e o modelo ${TEMPLATE_AVISO_SALA} ainda não está ativo` };
+  }
+  const codigo = sessao.ehOnline ? codigoReuniaoMeet(link) : null;
+  if (codigo) {
+    return {
+      via: "modelo",
+      template: TEMPLATE_AVISO_SALA,
+      parametros: [primeiroNome(sessao.nome)],
+      sufixoBotaoUrl: codigo,
+      // Corpo do modelo sugerido (o que a paciente vê), mais o link do botão.
+      texto: `${base} Toque no botão abaixo para entrar na sessão.\n[botão Entrar na sessão: ${link}]`,
+      semLink: false,
+    };
+  }
+  return {
+    via: "modelo",
+    template: TEMPLATE_AVISO_SALA_SEM_LINK,
+    parametros: [primeiroNome(sessao.nome)],
+    sufixoBotaoUrl: null,
+    texto: base,
+    semLink: Boolean(sessao.ehOnline),
+  };
+}
+
+export function textoConfirmacaoEquipe(nome: string, plano: Exclude<PlanoAvisoSala, { via: "nao_enviar" }>): string {
+  const obs: string[] = [];
+  if (plano.semLink) obs.push("sem o link do Meet: não está cadastrado no padrão meet.google.com");
+  if (plano.via === "modelo") obs.push("por modelo, janela de 24h fechada");
+  return `Avisei ${nome} ✅${obs.length ? ` (${obs.join("; ")})` : ""}`;
+}
+
+// Pergunta pendente: candidatos gravados no log da pergunta, se ainda válida.
+export function pendentesDaPergunta(p: {
+  estado: string;
+  pergunta: { criadoEm: Date; candidatos: string[] } | null;
+  agora: Date;
+  hoje: SessaoCandidata[];
+}): SessaoCandidata[] | null {
+  if (p.estado !== ESTADO_COMANDO_PENDENTE || !p.pergunta) return null;
+  if (p.agora.getTime() - p.pergunta.criadoEm.getTime() > VALIDADE_PERGUNTA_MS) return null;
+  const porId = new Map(p.hoje.map((s) => [s.id, s]));
+  // Sessão que saiu da agenda (cancelada, arquivada) some da lista, mas a
+  // numeração listada é preservada: opção sem sessão vira "não há opção".
+  const lista = p.pergunta.candidatos.map((id) => porId.get(id));
+  if (lista.every((s) => !s)) return null;
+  return lista.map((s) => s ?? ({ ...SESSAO_REMOVIDA } as SessaoCandidata));
+}
+
+const SESSAO_REMOVIDA: SessaoCandidata = {
+  id: "",
+  inicio: new Date(0),
+  duracaoMin: 0,
+  nome: "(sessão removida da agenda)",
+  telefone: null,
+  ehOnline: null,
+  linkMeet: null,
+};

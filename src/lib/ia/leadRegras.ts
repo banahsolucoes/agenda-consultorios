@@ -1,6 +1,7 @@
 import { TIPO_MENSAGEM_PRIMEIRO_CONTATO_LEAD } from "@/lib/whatsapp/leadsPlanilha";
 import { ESTADO_REAGENDAMENTO, TIPOS_MENSAGEM_CONFIRMACAO_DIA } from "@/lib/whatsapp/confirmacaoDia";
 import { TIPO_MENSAGEM_LEMBRETE_30MIN } from "@/lib/whatsapp/lembrete30min";
+import { TIPO_MENSAGEM_AVISO_SALA } from "@/lib/whatsapp/comandoEquipe";
 
 // Regras puras da IA do modo LEAD (ARCHITECTURE.md §10.14): validação da
 // saída do modelo, decisão de chamar ou não a IA, contagem de respostas e
@@ -326,6 +327,7 @@ export const TIPOS_SAIDA_AUTOMATICA = new Set<string>([
   TIPO_MENSAGEM_PRIMEIRO_CONTATO_LEAD,
   ...TIPOS_MENSAGEM_CONFIRMACAO_DIA,
   TIPO_MENSAGEM_LEMBRETE_30MIN,
+  TIPO_MENSAGEM_AVISO_SALA, // "Dra. na sala", comando da equipe (§10.23)
 ]);
 
 export function houveMensagemHumanaRecente(

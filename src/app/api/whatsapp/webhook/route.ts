@@ -4,6 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { responderMensagemWhatsapp } from "@/lib/ia/responderWhatsapp";
 import { consultarHumanoRecente, responderMensagemLead } from "@/lib/ia/responderLead";
 import { responderMensagemPaciente } from "@/lib/ia/responderPaciente";
+import { processarComandoEquipe } from "@/lib/ia/comandoEquipe";
+import { MODO_EQUIPE, ehNumeroEquipe } from "@/lib/whatsapp/comandoEquipe";
 import { decidirModoPaciente, iaPacienteHabilitada, somenteTestePaciente } from "@/lib/ia/pacienteRegras";
 import {
   estadoAposEcoHumano,
@@ -159,7 +161,7 @@ async function resolverCanal(phoneNumberId: string): Promise<CanalWhatsAppResolv
 // tem uma conversa AGENDA no número da agenda e outra LEAD por canal.
 // canalWhatsAppId null = número da agenda (envs).
 interface ChaveConversa {
-  modo: ModoAtendimento;
+  modo: ModoAtendimento | typeof MODO_EQUIPE;
   canalWhatsAppId: string | null;
 }
 
@@ -272,6 +274,27 @@ async function processarMensagensEntrada(clinicaId: string, telefone: string, me
       );
     }
   }
+}
+
+// Número da equipe (WHATSAPP_NUMEROS_EQUIPE) no canal do consultório (§10.23):
+// conversa EQUIPE, nunca modo lead nem paciente. A última mensagem nova do lote
+// vai para o interpretador de comandos.
+async function processarMensagensEquipe(
+  clinicaId: string,
+  telefone: string,
+  mensagens: any[],
+  canal: Extract<CanalWhatsAppResolvido, { tipo: "LEAD" }>
+) {
+  const { conversa, novas } = await gravarMensagensEntrada(clinicaId, telefone, mensagens, {
+    modo: MODO_EQUIPE,
+    canalWhatsAppId: canal.canalId,
+  });
+  const ultima = novas[novas.length - 1];
+  if (!ultima) return;
+  console.log("[comando equipe] mensagem recebida", { conversaId: conversa.id, novas: novas.length });
+  after(() =>
+    processarComandoEquipe({ clinicaId, conversaId: conversa.id, mensagemId: ultima.id, telefoneEquipe: telefone, canal })
+  );
 }
 
 // Modo LEAD: grava no histórico e agenda a IA do lead (responderLead.ts) só
@@ -420,7 +443,9 @@ async function processarEcosCoexistencia(canal: Extract<CanalWhatsAppResolvido, 
     }
     if (novos.length === 0) continue;
 
-    const chave = { clinicaId: canal.clinicaId, telefone, modo: "LEAD", canalWhatsAppId: canal.canalId };
+    // Eco para um número da equipe vai para a conversa EQUIPE (§10.23).
+    const modoEco = ehNumeroEquipe(telefone) ? MODO_EQUIPE : "LEAD";
+    const chave = { clinicaId: canal.clinicaId, telefone, modo: modoEco, canalWhatsAppId: canal.canalId };
     const agora = new Date();
     let conversa = await prisma.conversaWhatsapp.findFirst({ where: chave });
     if (!conversa) {
@@ -522,7 +547,10 @@ export async function POST(req: NextRequest) {
         const telefone: string = value.messages[0]?.from ?? value.contacts?.[0]?.wa_id ?? "";
         if (telefone) {
           const modo = decidirModo(canal, telefone, parseNumerosTeste(process.env.WHATSAPP_LEAD_TESTE_NUMEROS));
-          if (canal.tipo === "AGENDA" && ehNumeroAvisoEquipe(telefone)) {
+          if (canal.tipo === "LEAD" && ehNumeroEquipe(telefone)) {
+            // Comando da equipe (§10.23): nunca modo lead nem paciente.
+            await processarMensagensEquipe(clinicaId, telefone, value.messages, canal);
+          } else if (canal.tipo === "AGENDA" && (ehNumeroAvisoEquipe(telefone) || ehNumeroEquipe(telefone))) {
             // Número que recebe os avisos da equipe escrevendo para o número
             // da agenda (ex.: respondendo um aviso): só grava, o que renova a
             // janela de 24h dos avisos em texto livre. Nenhuma IA: a IA da
