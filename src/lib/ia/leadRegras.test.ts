@@ -3,8 +3,11 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
   MAX_RESPOSTAS_IA_POR_CONVERSA,
+  MENSAGEM_PASSAGEM_HUMANO,
   contarRespostasIa,
+  ehPromessaSemEntrega,
   estadoAposEcoHumano,
+  garantirEntregaOuPassagem,
   houveMensagemHumanaRecente,
   iaLeadHabilitada,
   montarContexto,
@@ -16,6 +19,7 @@ import {
   somenteTesteCanalLead,
   tempoDigitacaoMs,
   truncar,
+  type SaidaLead,
 } from "./leadRegras";
 
 const carregarPromptPlanilha = () =>
@@ -409,5 +413,104 @@ describe("canal do consultório (Coexistência)", () => {
         )
       ).toBe(false);
     });
+  });
+});
+
+describe("promessa sem entrega (\"já te passo\" e nada mais)", () => {
+  const saida = (textos: (string | { texto: string; botoes: string[] })[], extra: Partial<SaidaLead> = {}): SaidaLead => ({
+    mensagens: textos.map((t) => (typeof t === "string" ? { texto: t, botoes: [] } : t)),
+    posicaoMidiaKit: null,
+    passarParaHumano: null,
+    encerrar: false,
+    ...extra,
+  });
+
+  it("reconhece promessas de retorno", () => {
+    for (const t of [
+      "Claro! Já te passo tudo isso 😊",
+      "Já te envio os valores",
+      "Vou verificar e te falo",
+      "Vamos confirmar isso aqui e já te retornamos 😊",
+      "Estamos verificando isso aqui",
+      "Só um momento 😊",
+    ]) {
+      expect(ehPromessaSemEntrega(t), t).toBe(true);
+    }
+  });
+
+  it("não confunde com respostas que seguem a conversa", () => {
+    for (const t of [
+      "Claro! Qual é a sua dúvida? 😊",
+      "Já te passo os valores, mas antes: qual é a sua queixa?",
+      "Atendemos online e presencialmente na Avenida Sagitário, 138.",
+      "Esse é o material de apresentação da Dra. Pâmela Rachid.",
+      "Claro, compreendemos. Estamos à disposição. Deus abençoe.",
+    ]) {
+      expect(ehPromessaSemEntrega(t), t).toBe(false);
+    }
+  });
+
+  it("caso real (10/12): \"Claro! Já te passo tudo isso 😊\" sozinha vira aviso + passagem para humano", () => {
+    const { saida: s, motivo } = garantirEntregaOuPassagem(saida(["Claro! Já te passo tudo isso 😊"]));
+    expect(motivo).toContain("promessa sem entrega");
+    expect(s.mensagens).toEqual([{ texto: MENSAGEM_PASSAGEM_HUMANO, botoes: [] }]);
+    expect(s.passarParaHumano?.resumo).toContain("Já te passo tudo isso");
+    expect(s.encerrar).toBe(false);
+  });
+
+  it("promessa no meio, com a informação e a pergunta depois: nada muda", () => {
+    const entrada = saida([
+      "Claro! Já te passo 😊",
+      "🎄✨ *ESPECIAL DE NATAL* ... *R$ 400,00*",
+      "Atendemos online para qualquer lugar e presencialmente em Alphaville.",
+      { texto: "E você prefere atendimento *online* ou *presencial*? 😊", botoes: ["ONLINE", "PRESENCIAL"] },
+    ]);
+    const r = garantirEntregaOuPassagem(entrada);
+    expect(r.motivo).toBeNull();
+    expect(r.saida).toBe(entrada);
+  });
+
+  it("promessa junto com a passagem para humano é válida (ex.: etapa 16)", () => {
+    const entrada = saida(["Perfeito! Vamos analisar aqui a agenda da Dra. Pâmela e já te passamos uma data para alinharmos 😊"], {
+      passarParaHumano: { resumo: "online, manhã" },
+    });
+    expect(garantirEntregaOuPassagem(entrada)).toEqual({ saida: entrada, motivo: null });
+  });
+
+  it("aviso de retorno sem a ação: mantém o texto e passa para humano", () => {
+    const { saida: s, motivo } = garantirEntregaOuPassagem(saida(["Vamos confirmar isso aqui e já te retornamos 😊"]));
+    expect(motivo).not.toBeNull();
+    expect(s.mensagens[0].texto).toBe("Vamos confirmar isso aqui e já te retornamos 😊");
+    expect(s.passarParaHumano).not.toBeNull();
+  });
+
+  it("resposta vazia sem ação: avisa a pessoa e passa para humano", () => {
+    const { saida: s, motivo } = garantirEntregaOuPassagem(saida([]));
+    expect(motivo).toBe("resposta vazia");
+    expect(s.mensagens).toEqual([{ texto: MENSAGEM_PASSAGEM_HUMANO, botoes: [] }]);
+    expect(s.passarParaHumano).not.toBeNull();
+  });
+
+  it("despedida com ENCERRAR não é tocada", () => {
+    const entrada = saida([], { encerrar: true });
+    expect(garantirEntregaOuPassagem(entrada).motivo).toBeNull();
+  });
+});
+
+describe("prompt: perguntas de preço e de local", () => {
+  const prompt = carregarPromptPlanilha();
+
+  it("manda responder na hora, com promoção e local, e retomar com online/presencial", () => {
+    expect(prompt).toContain("## Perguntas de preço e de local");
+    expect(prompt).toContain("Responda na mesma hora");
+    expect(prompt).toContain("Avenida Sagitário, 138 – Alphaville – Barueri/SP");
+    expect(prompt).toMatch(/termine com a pergunta da etapa 14 \(online ou presencial/);
+    expect(prompt).toContain("7a. Dúvidas");
+    expect(prompt).toMatch(/Pergunta de preço ou de local: siga "Perguntas de preço e de local"/);
+  });
+
+  it("não ensina mais a responder só \"Já te passo os valores\"", () => {
+    expect(prompt).not.toContain("Claro! Já te passo os valores");
+    expect(prompt).toContain("Nunca termine uma resposta prometendo algo para depois");
   });
 });

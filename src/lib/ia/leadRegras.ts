@@ -159,6 +159,65 @@ export function normalizarSaidaLead(bruto: unknown): SaidaLead | null {
   return { mensagens, posicaoMidiaKit, passarParaHumano, encerrar: obj.encerrar };
 }
 
+// ---------------------------------------------------------------------------
+// Promessa sem entrega (2026-12-10): a IA respondeu "Claro! Já te passo tudo
+// isso 😊" e não mandou mais nada, sem passar para humano. Regra: a resposta
+// nunca pode terminar numa promessa ("já te passo", "vou verificar"...) sem a
+// informação e sem a passagem para humano. Quando isso acontece, a plataforma
+// troca a última mensagem pelo aviso de retorno e passa para humano (o que
+// notifica WHATSAPP_TELEFONE_NOTIFICACAO_HUMANO).
+
+export const MENSAGEM_PASSAGEM_HUMANO = "Estamos verificando isso aqui e já te retornamos 😊";
+
+// Sem acento e em minúsculas, para comparar com os padrões abaixo.
+function semAcento(texto: string): string {
+  return texto.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+}
+
+const PADROES_PROMESSA = [
+  /\bja (te |lhe |vos )?(passo|passamos|envio|enviamos|mando|mandamos|retorno|retornamos|volto|voltamos|respondo|respondemos)\b/,
+  /\b(vou|vamos|irei|iremos) (verificar|confirmar|checar|conferir|ver isso|ver aqui|levantar|consultar)\b/,
+  /\bestamos (verificando|confirmando|checando|conferindo)\b/,
+  /\b(um|so um) (momento|instante|minutinho)\b/,
+  /\baguarde (um|so um|uns|alguns) /,
+  /\bem (breve|instantes) (te )?(retorno|retornamos|envio|enviamos|passo|passamos)\b/,
+];
+
+export function ehPromessaSemEntrega(texto: string): boolean {
+  const t = semAcento(texto).trim();
+  if (!t || t.endsWith("?")) return false; // termina em pergunta: a conversa segue
+  return PADROES_PROMESSA.some((p) => p.test(t));
+}
+
+// Garante que a resposta não termina numa promessa vazia nem sai vazia sem
+// ação. Devolve a saída (corrigida ou não) e o motivo da correção, para log.
+export function garantirEntregaOuPassagem(saida: SaidaLead): { saida: SaidaLead; motivo: string | null } {
+  if (saida.passarParaHumano || saida.encerrar) return { saida, motivo: null };
+
+  const ultima = saida.mensagens[saida.mensagens.length - 1];
+  let motivo: string | null = null;
+  if (!ultima) motivo = "resposta vazia";
+  else if (ultima.botoes.length === 0 && ehPromessaSemEntrega(ultima.texto)) motivo = `promessa sem entrega: "${ultima.texto}"`;
+  if (!motivo) return { saida, motivo: null };
+
+  // A última mensagem vira o aviso de retorno (a não ser que já seja um).
+  const jaAvisaRetorno = ultima && /\bretorn/.test(semAcento(ultima.texto));
+  const mensagens = jaAvisaRetorno
+    ? saida.mensagens
+    : [...saida.mensagens.slice(0, -1), { texto: MENSAGEM_PASSAGEM_HUMANO, botoes: [] }];
+  return {
+    saida: {
+      ...saida,
+      mensagens,
+      posicaoMidiaKit: saida.posicaoMidiaKit === null ? null : Math.min(saida.posicaoMidiaKit, mensagens.length),
+      passarParaHumano: {
+        resumo: `A IA não respondeu a última mensagem do lead (${motivo}). Responder a pessoa.`,
+      },
+    },
+    motivo,
+  };
+}
+
 export type Envio =
   | { tipo: "livre"; texto: string }
   | { tipo: "botoes"; texto: string; botoes: string[] }

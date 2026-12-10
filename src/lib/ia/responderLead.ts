@@ -14,6 +14,7 @@ import {
   SAIDA_LEAD_SCHEMA,
   TIPOS_SAIDA_AUTOMATICA,
   contarRespostasIa,
+  garantirEntregaOuPassagem,
   houveMensagemHumanaRecente,
   iaLeadHabilitada,
   montarContexto,
@@ -204,6 +205,17 @@ async function responder(params: ResponderLeadParams): Promise<void> {
         stopReason: response.stop_reason,
       });
       return;
+    }
+    // Nunca terminar em "já te passo"/"vou verificar" sem entregar: vira
+    // passagem para humano, com aviso à pessoa e à equipe.
+    const garantida = garantirEntregaOuPassagem(saida);
+    if (garantida.motivo) {
+      console.warn("[lead ia] resposta sem entrega, passando para humano", {
+        conversaId,
+        motivo: garantida.motivo,
+        stopReason: response.stop_reason,
+      });
+      saida = garantida.saida;
     }
   } catch (erro) {
     console.error(`[lead ia] falha na API da Anthropic (conversa ${conversaId}):`, mensagemDeErro(erro));
