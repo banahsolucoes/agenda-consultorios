@@ -14,8 +14,8 @@ describe("responderLead", () => {
 
   it("URL do mídia kit: APP_URL quando existir, senão o domínio padrão", () => {
     vi.stubEnv("APP_URL", "");
-    expect(urlMidiaKit()).toBe("https://agenda.banahdigital.com.br/midia-kit-pamela-rachid.pdf");
+    expect(urlMidiaKit()).toBe("https://agenda.banahdigital.com.br/midia-kit-pamela-rachid.pdf?v=2026-12-10");
     vi.stubEnv("APP_URL", "https://exemplo.com/");
-    expect(urlMidiaKit()).toBe("https://exemplo.com/midia-kit-pamela-rachid.pdf");
+    expect(urlMidiaKit()).toBe("https://exemplo.com/midia-kit-pamela-rachid.pdf?v=2026-12-10");
   });
 });

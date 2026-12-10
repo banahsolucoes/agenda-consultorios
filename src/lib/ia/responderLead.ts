@@ -42,6 +42,10 @@ export const CAMINHO_PROMPT_LEAD = "src/lib/whatsapp/prompts/lead-consultorio.md
 
 const NOME_ARQUIVO_MIDIA_KIT = "Midia Kit - Dra. Pamela Rachid.pdf";
 const CAMINHO_PUBLICO_MIDIA_KIT = "/midia-kit-pamela-rachid.pdf";
+// Versão do arquivo na URL: a Meta guarda em cache a mídia baixada por link,
+// pela URL. Ao trocar o PDF em public/, mude este valor para o próximo envio
+// buscar o arquivo novo.
+export const VERSAO_MIDIA_KIT = "2026-12-10";
 const APP_URL_PADRAO = "https://agenda.banahdigital.com.br";
 
 let promptEmCache: string | null = null;
@@ -62,7 +66,7 @@ export function carregarPromptLead(): string | null {
 
 export function urlMidiaKit(): string {
   const base = (process.env.APP_URL || APP_URL_PADRAO).replace(/\/+$/, "");
-  return `${base}${CAMINHO_PUBLICO_MIDIA_KIT}`;
+  return `${base}${CAMINHO_PUBLICO_MIDIA_KIT}?v=${VERSAO_MIDIA_KIT}`;
 }
 
 const ANTHROPIC_TIMEOUT_MS = 20_000;
