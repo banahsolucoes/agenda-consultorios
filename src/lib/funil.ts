@@ -218,18 +218,38 @@ export function etapaPacienteAutomatica(
 // "Trimestral · 5/12": pacote de tratamento de referência (o vigente mais
 // recente; senão o ativo mais recente; senão o mais recente), sessões
 // consumidas / sessões não canceladas.
-export function resumoPlano(p: Pick<PacienteFunil, "pacotes" | "sessoes">, agora: Date): string {
+function pacoteReferencia(p: Pick<PacienteFunil, "pacotes" | "sessoes">, agora: Date): PacoteFunil | null {
   const trat = [...pacotesTratamento(p)].sort((a, b) => b.dataInicial.getTime() - a.dataInicial.getTime());
   const vigente = trat.find((pc) => {
     const fim = fimValidade(pc);
     return pc.status === "ATIVO" && sessoesRestantes(pc, p.sessoes) > 0 && !(fim && fim.getTime() <= agora.getTime());
   });
-  const ref = vigente ?? trat.find((pc) => pc.status === "ATIVO") ?? trat[0];
-  if (!ref) return "Sem pacote";
+  return vigente ?? trat.find((pc) => pc.status === "ATIVO") ?? trat[0] ?? null;
+}
+
+export function resumoPlano(p: Pick<PacienteFunil, "pacotes" | "sessoes">, agora: Date): string {
+  const r = resumoPacotePaciente(p, agora);
+  return r ? `${r.tipo} · ${r.feitas}/${r.total}` : "Sem pacote";
+}
+
+// Pacote de referência (o mesmo do resumoPlano) para a IA do modo paciente
+// (§10.22): sessões consumidas (REALIZADA e NAO_REALIZADA, ou seja, faltas
+// contam), total não cancelado, sessões a realizar e fim da validade.
+export function resumoPacotePaciente(
+  p: Pick<PacienteFunil, "pacotes" | "sessoes">,
+  agora: Date
+): { tipo: string; feitas: number; total: number; restantes: number; validaAte: Date | null; ativo: boolean } | null {
+  const ref = pacoteReferencia(p, agora);
+  if (!ref) return null;
   const doPacote = p.sessoes.filter((s) => s.pacoteId === ref.id);
-  const total = doPacote.filter((s) => s.status !== "CANCELADA").length;
-  const feitas = doPacote.filter((s) => CONSUMIDAS.has(s.status)).length;
-  return `${tipoPacoteLabel(ref.tipo)} · ${feitas}/${total}`;
+  return {
+    tipo: tipoPacoteLabel(ref.tipo),
+    feitas: doPacote.filter((s) => CONSUMIDAS.has(s.status)).length,
+    total: doPacote.filter((s) => s.status !== "CANCELADA").length,
+    restantes: sessoesRestantes(ref, p.sessoes),
+    validaAte: fimValidade(ref),
+    ativo: ref.status === "ATIVO",
+  };
 }
 
 // Próxima sessão a realizar; sem ela, a última que não foi cancelada.

@@ -3,6 +3,8 @@ import { NextRequest, NextResponse, after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { responderMensagemWhatsapp } from "@/lib/ia/responderWhatsapp";
 import { consultarHumanoRecente, responderMensagemLead } from "@/lib/ia/responderLead";
+import { responderMensagemPaciente } from "@/lib/ia/responderPaciente";
+import { decidirModoPaciente, iaPacienteHabilitada, somenteTestePaciente } from "@/lib/ia/pacienteRegras";
 import {
   estadoAposEcoHumano,
   iaLeadHabilitada,
@@ -126,6 +128,19 @@ async function buscarPacientePorTelefone(clinicaId: string, telefoneMeta: string
 
   const match = pacientes.find((p) => normalizarTelefoneE164(p.telefone!) === alvo);
   return match?.id ?? null;
+}
+
+// Paciente com cadastro ATIVO para o modo paciente (§10.22). Mesmo casamento
+// de buscarPacientePorTelefone, só entre pacientes ativos (cadastro duplicado
+// cancelado não atrapalha).
+async function buscarPacienteAtivoPorTelefone(clinicaId: string, telefoneMeta: string): Promise<string | null> {
+  const alvo = telefoneMetaE164(telefoneMeta);
+  if (!alvo) return null;
+  const pacientes = await prisma.paciente.findMany({
+    where: { clinicaId, telefone: { not: null }, statusGeral: "ATIVO" },
+    select: { id: true, telefone: true },
+  });
+  return pacientes.find((p) => normalizarTelefoneE164(p.telefone!) === alvo)?.id ?? null;
 }
 
 // Resolve o canal pelo phone_number_id do payload (value.metadata), ver
@@ -301,6 +316,35 @@ async function processarMensagensLead(
     });
     if (tarefa) {
       after(tarefa);
+      return;
+    }
+  }
+
+  // Modo PACIENTE (§10.22): paciente ativo no número do consultório, com a IA
+  // paciente ligada. Vem antes das travas do lead: lá, paciente cadastrado
+  // fica sem resposta e aguardando_humano (deixado pelos ecos do celular)
+  // cala a IA. As travas do modo paciente (equipe nas últimas 24h,
+  // encaminhamento pendente, rajada) rodam em responderMensagemPaciente.
+  if (canal.tipo === "LEAD" && iaPacienteHabilitada(process.env)) {
+    const pacienteId = await buscarPacienteAtivoPorTelefone(clinicaId, telefone);
+    const modoPaciente = decidirModoPaciente({
+      pacienteAtivo: pacienteId !== null,
+      iaHabilitada: true,
+      somenteTeste: somenteTestePaciente(process.env),
+      ehNumeroTeste: ehNumeroTesteLead(telefone, parseNumerosTeste(process.env.WHATSAPP_LEAD_TESTE_NUMEROS)),
+    });
+    if (modoPaciente === "PACIENTE" && pacienteId) {
+      console.log("[paciente] mensagem recebida", { conversaId: conversa.id });
+      after(() =>
+        responderMensagemPaciente({
+          conversaId: conversa.id,
+          mensagemId: ultima.id,
+          wamidEntrada: ultima.wamid,
+          telefone,
+          pacienteId,
+          canal,
+        })
+      );
       return;
     }
   }

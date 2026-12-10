@@ -781,6 +781,27 @@ Grava e envia sempre em E.164 só dígitos, sem "+". Funções: `normalizarTelef
 
 **Testes**: `telefone.test.ts`, `CampoTelefone.test.ts`, `leadsPlanilha.test.ts` (números estrangeiros).
 
+### 10.22 IA do modo PACIENTE — número do consultório (2026-12-10)
+
+Paciente com cadastro **ATIVO** escrevendo no número do consultório passa a ser atendido pela IA (Daiane) com o prompt `src/lib/whatsapp/prompts/paciente-consultorio.md`. Responde sozinha: link do Meet da próxima sessão, endereço do presencial, política de atendimento, validade do pacote e sessões que faltam. Todo o resto (horário, disponibilidade, encaixe, reposição, remarcar, cancelar, pagamento, valores, dúvida clínica, reclamação, assunto de outra pessoa ou qualquer dúvida) é encaminhado com "Vou encaminhar para a equipe e já te retornamos 😊" + `aguardando_humano` + aviso à equipe (§10.20).
+
+**Flags**: `WHATSAPP_IA_PACIENTE_ATIVA` (só `"true"` liga; `WHATSAPP_IA_ATIVA="false"` também desliga) e `WHATSAPP_IA_PACIENTE_SOMENTE_TESTE` (ausente = `true`: só números de `WHATSAPP_LEAD_TESTE_NUMEROS`).
+
+**Roteamento** (`processarMensagensLead` no webhook, canal do consultório, depois da confirmação do dia e antes das travas do lead; `decidirModoPaciente`):
+- paciente ATIVO (`buscarPacienteAtivoPorTelefone`, `statusGeral = ATIVO`) + IA paciente ligada → modo paciente, **inclusive número de teste** (deixa de ir para o lead);
+- com "somente teste", paciente ativo fora da lista de teste → fluxo atual (sem resposta, trava `paciente_cadastrado`);
+- paciente cancelado/finalizado ou IA paciente desligada → fluxo atual (número de teste continua indo para o lead). Para testar o lead com um número que é paciente, mude o status do cadastro para Cancelado ou Finalizado.
+
+**Quando fica calada** (`motivoNaoResponderPaciente`, em `responderMensagemPaciente` depois da rajada de 4s): IA desligada; rajada; equipe escreveu nas últimas 24h (`houveMensagemHumanaRecente`; saídas automáticas não contam, inclusive o aviso de 30 min, que no modo paciente não cala a IA); encaminhamento pendente (`handoffPendente`: estado `aguardando_humano` **e** a última saída da IA é posterior à última da equipe — o estado sozinho não basta, porque os ecos do celular deixam a conversa em `aguardando_humano` para sempre); janela de 24h fechada. Reconfere equipe/encaminhamento depois da chamada da IA, antes de enviar.
+
+**Dados enviados à IA** (`carregarDadosPaciente` + `montarContextoPaciente`): data/hora em SP, nome, próxima sessão (AGENDADA/REAGENDADA, não arquivada, a partir de 1h atrás; data, hora, se é hoje, online/presencial pelo tipo da sessão ou do paciente, `linkMeet`) e o pacote de referência do Funil (`resumoPacotePaciente` em `funil.ts`, mesmo pacote e contagem do `resumoPlano`: feitas = REALIZADA + NAO_REALIZADA, total = não canceladas, faltam = AGENDADA + REAGENDADA, validade = `fimValidade`).
+
+**Saída** (`SAIDA_PACIENTE_SCHEMA`): `{ mensagens: string[] (0 a 3; vazia = não responde), passarParaHumano: { resumo } | null }`, enviadas como texto livre pelo canal, gravadas `respondidaPorIa: true`, `tipo "livre"`. **Travas** (`aplicarTravasPaciente`): valor em dinheiro ("R$ 1.200", "400 reais") ou afirmação de que a sessão foi confirmada/remarcada/cancelada → nada do texto sai, só a frase de encaminhamento + passagem; promessa sem entrega → encaminhamento; passagem sem a frase → frase acrescentada; frase sem passagem → passagem. Nenhuma ação que mexa em sessão existe no modo paciente.
+
+**Horários** (2026-12-10): agendamento segunda e quarta das 14h às 19h, terça e quinta das 8h30 às 12h. O prompt do lead só informa se o lead perguntar; o do paciente não informa horário (encaminha).
+
+**Testes**: `pacienteRegras.test.ts`, `responderPaciente.test.ts`.
+
 ## 11. Módulo Mentoria
 
 ### 10.1 Visão geral

@@ -1,5 +1,6 @@
 import { TIPO_MENSAGEM_PRIMEIRO_CONTATO_LEAD } from "@/lib/whatsapp/leadsPlanilha";
 import { ESTADO_REAGENDAMENTO, TIPOS_MENSAGEM_CONFIRMACAO_DIA } from "@/lib/whatsapp/confirmacaoDia";
+import { TIPO_MENSAGEM_LEMBRETE_30MIN } from "@/lib/whatsapp/lembrete30min";
 
 // Regras puras da IA do modo LEAD (ARCHITECTURE.md §10.14): validação da
 // saída do modelo, decisão de chamar ou não a IA, contagem de respostas e
@@ -318,10 +319,13 @@ export function motivoBloqueioCanalLead(params: {
 // pelo inbox, template enviado pelo inbox), dentro da janela. O modelo
 // automático da planilha (§10.17) não conta: é ele que abre a conversa.
 // Saídas automáticas gravadas com respondidaPorIa false que não são humano:
-// o modelo da planilha (§10.17) e as mensagens da confirmação do dia (§10.18).
+// o modelo da planilha (§10.17), as mensagens da confirmação do dia (§10.18)
+// e o aviso de 30 min (§10.16; gravado na conversa AGENDA do canal, listado
+// aqui para o modo paciente, §10.22, nunca tratá-lo como equipe).
 export const TIPOS_SAIDA_AUTOMATICA = new Set<string>([
   TIPO_MENSAGEM_PRIMEIRO_CONTATO_LEAD,
   ...TIPOS_MENSAGEM_CONFIRMACAO_DIA,
+  TIPO_MENSAGEM_LEMBRETE_30MIN,
 ]);
 
 export function houveMensagemHumanaRecente(
