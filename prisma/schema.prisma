@@ -434,6 +434,11 @@ model ConversaWhatsapp {
   funilEtapaManual   String?
   funilMotivo        String?
   funilEtapaManualEm DateTime?
+  // "Zerar conversa de teste" (2026-12-10, ARCHITECTURE.md §10.24): só para
+  // números de WHATSAPP_LEAD_TESTE_NUMEROS. Mensagens anteriores continuam no
+  // histórico, mas as travas das IAs (equipe nas últimas 24h, encaminhamento
+  // pendente) e o histórico enviado à IA passam a começar aqui.
+  zeradoEm           DateTime?
 
   clinica       Clinica            @relation(fields: [clinicaId], references: [id])
   paciente      Paciente?          @relation(fields: [pacienteId], references: [id])

@@ -4,6 +4,7 @@ import { getUsuarioLogado } from "@/lib/auth";
 import { pode } from "@/lib/permissoes";
 import { normalizarTelefoneE164 } from "@/lib/whatsapp/telefone";
 import { rotuloCanalConversa } from "@/lib/whatsapp/canal";
+import { podeZerarConversaTeste } from "@/lib/whatsapp/zerarTeste";
 
 // GET /api/whatsapp/conversas — lista as conversas da clínica logada, mais
 // recentes primeiro, com nome do paciente (quando vinculado) e a última
@@ -33,6 +34,9 @@ export async function GET() {
       janelaAbertaAte: c.janelaAbertaAte,
       pacienteNome: c.paciente?.nome ?? null,
       ultimaMensagemEm: c.ultimaMensagemEm,
+      // Botão "Zerar conversa de teste" (§10.24): ADMIN + número de teste.
+      podeZerarTeste: podeZerarConversaTeste({ papel: usuario.papel, telefone: c.telefone, env: process.env }),
+      zeradoEm: c.zeradoEm,
       ultimaMensagem: c.mensagens[0]
         ? { texto: c.mensagens[0].texto, direcao: c.mensagens[0].direcao }
         : null,

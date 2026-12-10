@@ -22,6 +22,7 @@ import {
   type DadosPaciente,
 } from "@/lib/ia/pacienteRegras";
 import { resumoPacotePaciente } from "@/lib/funil";
+import { desdeZerado } from "@/lib/whatsapp/zerarTeste";
 import { enviarDigitando, enviarMensagemLivre } from "@/lib/whatsapp/enviarMensagem";
 import type { CanalWhatsAppResolvido } from "@/lib/whatsapp/canal";
 
@@ -73,7 +74,7 @@ export async function responderMensagemPaciente(params: ResponderPacienteParams)
 
 async function carregarConversa(conversaId: string) {
   const [conversa, recentes] = await Promise.all([
-    prisma.conversaWhatsapp.findUnique({ where: { id: conversaId }, select: { estado: true, janelaAbertaAte: true } }),
+    prisma.conversaWhatsapp.findUnique({ where: { id: conversaId }, select: { estado: true, janelaAbertaAte: true, zeradoEm: true } }),
     prisma.mensagemWhatsapp.findMany({
       where: { conversaId },
       orderBy: [{ criadoEm: "desc" }, { id: "desc" }],
@@ -81,7 +82,8 @@ async function carregarConversa(conversaId: string) {
       select: { id: true, direcao: true, texto: true, tipo: true, respondidaPorIa: true, criadoEm: true },
     }),
   ]);
-  return { conversa, mensagens: recentes.reverse() };
+  // Conversa de teste zerada (§10.24): travas e histórico só depois do reset.
+  return { conversa, mensagens: desdeZerado(recentes.reverse(), conversa?.zeradoEm) };
 }
 
 // Próxima sessão e pacote, com a mesma contagem do Funil (resumoPacotePaciente).

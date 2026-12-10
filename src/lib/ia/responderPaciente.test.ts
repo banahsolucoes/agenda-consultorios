@@ -114,6 +114,32 @@ describe("responderMensagemPaciente", () => {
     expect(envio.enviarDigitando).not.toHaveBeenCalled();
   });
 
+  it("conversa de teste zerada: equipe escreveu antes do reset → a IA responde", async () => {
+    prisma.conversaWhatsapp.findUnique.mockResolvedValue({
+      estado: "aberta",
+      janelaAbertaAte: new Date(agora + 3600_000),
+      zeradoEm: atras(5),
+    });
+    prisma.mensagemWhatsapp.findMany.mockImplementation(async () =>
+      historico([{ id: "s2", direcao: "saida", texto: "", tipo: "audio", respondidaPorIa: false, criadoEm: atras(60 * 10) }])
+    );
+    respostaModelo({ mensagens: ["Aqui está o link"], passarParaHumano: null });
+    await responderMensagemPaciente(params);
+    expect(anthropic.create).toHaveBeenCalled();
+    expect(envio.enviarMensagemLivre).toHaveBeenCalled();
+    // o histórico enviado à IA começa no reset
+    expect(anthropic.create.mock.calls[0][0].messages).toEqual([{ role: "user", content: "qual o link da minha sessão?" }]);
+  });
+
+  it("conversa zerada: equipe escreveu DEPOIS do reset → continua calada", async () => {
+    prisma.conversaWhatsapp.findUnique.mockResolvedValue({ estado: "aberta", janelaAbertaAte: new Date(agora + 3600_000), zeradoEm: atras(30) });
+    prisma.mensagemWhatsapp.findMany.mockImplementation(async () =>
+      historico([{ id: "s2", direcao: "saida", texto: "oi", tipo: "text", respondidaPorIa: false, criadoEm: atras(10) }])
+    );
+    await responderMensagemPaciente(params);
+    expect(anthropic.create).not.toHaveBeenCalled();
+  });
+
   it("\"digitando\" só antes de cada mensagem que sai, nunca na chegada", async () => {
     const ordem: string[] = [];
     envio.enviarDigitando.mockImplementation(async () => void ordem.push("digitando"));

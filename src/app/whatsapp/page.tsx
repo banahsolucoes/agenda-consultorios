@@ -13,6 +13,10 @@ interface Conversa {
   pacienteNome: string | null;
   ultimaMensagemEm: string;
   ultimaMensagem: { texto: string; direcao: string } | null;
+  // "Zerar conversa de teste" (§10.24): o servidor só devolve true para ADMIN
+  // e número de WHATSAPP_LEAD_TESTE_NUMEROS.
+  podeZerarTeste?: boolean;
+  zeradoEm?: string | null;
 }
 
 interface PacienteBusca {
@@ -90,6 +94,9 @@ export default function WhatsappInboxPage() {
   const [enviandoTemplate, setEnviandoTemplate] = useState(false);
   const [erroTemplate, setErroTemplate] = useState("");
 
+  const [zerandoTeste, setZerandoTeste] = useState(false);
+  const [erroZerar, setErroZerar] = useState("");
+
   const [modalNovaConversaAberto, setModalNovaConversaAberto] = useState(false);
   const [buscaPaciente, setBuscaPaciente] = useState("");
   const [pacientesBusca, setPacientesBusca] = useState<PacienteBusca[]>([]);
@@ -144,6 +151,7 @@ export default function WhatsappInboxPage() {
     setConversaId(id);
     setErroEnvio("");
     setErroTemplate("");
+    setErroZerar("");
   }
 
   async function enviar(e: React.FormEvent) {
@@ -184,6 +192,27 @@ export default function WhatsappInboxPage() {
       await Promise.all([carregarMensagens(conversaId), carregarConversas()]);
     } finally {
       setEnviandoTemplate(false);
+    }
+  }
+
+  async function zerarConversaTeste() {
+    if (!conversaId) return;
+    const ok = window.confirm(
+      "Zerar esta conversa de TESTE?\n\nO histórico continua aqui, mas a IA passa a ignorar as mensagens anteriores: volta para \"aberta\", limpa o encaminhamento pendente e a regra \"equipe escreveu nas últimas 24h\" recomeça agora."
+    );
+    if (!ok) return;
+    setZerandoTeste(true);
+    setErroZerar("");
+    try {
+      const res = await fetch(`/api/whatsapp/conversas/${conversaId}/zerar-teste`, { method: "POST" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setErroZerar(data?.erro ?? "Falha ao zerar a conversa.");
+        return;
+      }
+      await Promise.all([carregarMensagens(conversaId), carregarConversas()]);
+    } finally {
+      setZerandoTeste(false);
     }
   }
 
@@ -238,6 +267,14 @@ export default function WhatsappInboxPage() {
   const conversaAtual = conversas.find((c) => c.id === conversaId);
   const podeEnviar = janelaAberta(conversaAtual);
   const semMensagens = !carregandoMensagens && mensagens.length === 0;
+  // Posição do separador "conversa de teste zerada" (§10.24): antes da
+  // primeira mensagem do reset em diante; sem nenhuma, no fim.
+  const indiceAposZerar = (() => {
+    if (!conversaAtual?.zeradoEm) return -1;
+    const corte = new Date(conversaAtual.zeradoEm).getTime();
+    const i = mensagens.findIndex((m) => new Date(m.criadoEm).getTime() >= corte);
+    return i === -1 ? mensagens.length : i;
+  })();
 
   return (
     <div className="flex h-screen flex-col bg-bg">
@@ -328,12 +365,25 @@ export default function WhatsappInboxPage() {
                   </p>
                   <p className="text-xs text-muted">{conversaAtual.telefone}</p>
                 </div>
-                <span
-                  className={`rounded px-2 py-1 text-xs font-medium ${estadoLabel(conversaAtual.estado).classe}`}
-                >
-                  {estadoLabel(conversaAtual.estado).texto}
-                </span>
+                <div className="flex items-center gap-2">
+                  {conversaAtual.podeZerarTeste && (
+                    <button
+                      onClick={zerarConversaTeste}
+                      disabled={zerandoTeste}
+                      title="Só para números de teste: a IA passa a ignorar as mensagens anteriores (nada é apagado)."
+                      className="rounded border border-border px-2 py-1 text-xs font-medium text-fg hover:bg-bg disabled:opacity-50"
+                    >
+                      {zerandoTeste ? "Zerando..." : "Zerar conversa de teste"}
+                    </button>
+                  )}
+                  <span
+                    className={`rounded px-2 py-1 text-xs font-medium ${estadoLabel(conversaAtual.estado).classe}`}
+                  >
+                    {estadoLabel(conversaAtual.estado).texto}
+                  </span>
+                </div>
               </div>
+              {erroZerar && <p className="border-b border-border px-4 py-2 text-xs text-red-600">{erroZerar}</p>}
 
               <div className="flex-1 space-y-2 overflow-y-auto px-4 py-4">
                 {carregandoMensagens && mensagens.length === 0 ? (
@@ -341,8 +391,14 @@ export default function WhatsappInboxPage() {
                 ) : mensagens.length === 0 ? (
                   <p className="text-center text-sm text-muted">Nenhuma mensagem ainda.</p>
                 ) : (
-                  mensagens.map((m) => (
-                    <div key={m.id} className={`flex ${m.direcao === "saida" ? "justify-end" : "justify-start"}`}>
+                  mensagens.map((m, i) => (
+                    <div key={m.id}>
+                    {indiceAposZerar === i && (
+                      <p className="my-2 text-center text-[11px] text-muted">
+                        — conversa de teste zerada em {formatarDataHora(conversaAtual.zeradoEm!)} —
+                      </p>
+                    )}
+                    <div className={`flex ${m.direcao === "saida" ? "justify-end" : "justify-start"}`}>
                       <div
                         className={`max-w-[75%] rounded-lg px-3 py-2 text-sm ${
                           m.direcao === "saida" ? "bg-gold/10 text-fg" : "bg-bg text-fg"
@@ -355,7 +411,13 @@ export default function WhatsappInboxPage() {
                         </p>
                       </div>
                     </div>
+                    </div>
                   ))
+                )}
+                {conversaAtual.zeradoEm && indiceAposZerar === mensagens.length && mensagens.length > 0 && (
+                  <p className="my-2 text-center text-[11px] text-muted">
+                    — conversa de teste zerada em {formatarDataHora(conversaAtual.zeradoEm)} —
+                  </p>
                 )}
                 <div ref={chatFimRef} />
               </div>

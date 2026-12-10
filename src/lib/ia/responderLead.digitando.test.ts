@@ -29,7 +29,7 @@ vi.mock("@/lib/ia/leadRegras", async (original) => ({
   tempoDigitacaoMs: () => 0,
 }));
 
-import { responderMensagemLead } from "./responderLead";
+import { consultarHumanoRecente, responderMensagemLead } from "./responderLead";
 
 const canal = { tipo: "LEAD" as const, canalId: "canal1", clinicaId: "cli1", phoneNumberId: "1047", accessToken: "tok" };
 const params = { conversaId: "c1", mensagemId: "e1", wamidEntrada: "wamid.e1", telefone: "5511950329645", nomeContato: null, canal };
@@ -83,5 +83,34 @@ describe("responderMensagemLead: digitando", () => {
     await responderMensagemLead(params);
     expect(ordem[0]).toBe("ia");
     expect(ordem.slice(-2)).toEqual(["digitando", "Olá!"]);
+  });
+});
+
+describe("consultarHumanoRecente com conversa de teste zerada", () => {
+  it("a janela das 24h começa no reset", async () => {
+    const agora = new Date("2026-12-10T22:30:00Z");
+    const zeradoEm = new Date("2026-12-10T22:00:00Z");
+    prisma.conversaWhatsapp.findUnique.mockResolvedValue({ zeradoEm });
+    prisma.mensagemWhatsapp.findMany.mockResolvedValue([]);
+    expect(await consultarHumanoRecente("c1", agora)).toBe(false);
+    expect(prisma.mensagemWhatsapp.findMany.mock.calls[0][0].where.criadoEm).toEqual({ gte: zeradoEm });
+  });
+
+  it("sem reset: últimas 24h", async () => {
+    const agora = new Date("2026-12-10T22:30:00Z");
+    prisma.conversaWhatsapp.findUnique.mockResolvedValue({ zeradoEm: null });
+    prisma.mensagemWhatsapp.findMany.mockResolvedValue([]);
+    await consultarHumanoRecente("c1", agora);
+    expect(prisma.mensagemWhatsapp.findMany.mock.calls[0][0].where.criadoEm).toEqual({ gte: new Date(agora.getTime() - 24 * 3600_000) });
+  });
+
+  it("histórico enviado à IA do lead começa no reset", async () => {
+    const zeradoEm = new Date(Date.now() - 60_000);
+    prisma.conversaWhatsapp.findUnique.mockResolvedValue({ estado: "aberta", janelaAbertaAte: new Date(Date.now() + 3600_000), zeradoEm });
+    anthropic.create.mockResolvedValue({ stop_reason: "end_turn", content: [{ type: "text", text: "{}" }] });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await responderMensagemLead(params);
+    const consultaHistorico = prisma.mensagemWhatsapp.findMany.mock.calls.find((c) => !c[0].where.direcao);
+    expect(consultaHistorico![0].where).toEqual({ conversaId: "c1", criadoEm: { gte: zeradoEm } });
   });
 });

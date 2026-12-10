@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
 import { prisma } from "@/lib/prisma";
+import { inicioJanelaHumano } from "@/lib/whatsapp/zerarTeste";
 import { MODELO, enviarNotificacaoHumano } from "@/lib/ia/responderWhatsapp";
 import {
   ESPERA_RAJADA_MS,
@@ -101,6 +102,8 @@ export async function responderMensagemLead(params: ResponderLeadParams): Promis
 // Houve mensagem humana (eco do app ou envio pelo inbox) nas últimas 24h?
 // Usada pelo webhook antes de agendar a IA e aqui antes de enviar (canal LEAD).
 export async function consultarHumanoRecente(conversaId: string, agora = new Date()): Promise<boolean> {
+  // Conversa de teste zerada (§10.24): só conta o que veio depois do reset.
+  const conversa = await prisma.conversaWhatsapp.findUnique({ where: { id: conversaId }, select: { zeradoEm: true } });
   const recentes = await prisma.mensagemWhatsapp.findMany({
     where: {
       conversaId,
@@ -108,7 +111,7 @@ export async function consultarHumanoRecente(conversaId: string, agora = new Dat
       respondidaPorIa: false,
       // Saídas automáticas (modelo da planilha §10.17, confirmação do dia §10.18).
       tipo: { notIn: [...TIPOS_SAIDA_AUTOMATICA] },
-      criadoEm: { gte: new Date(agora.getTime() - JANELA_HUMANO_RECENTE_MS) },
+      criadoEm: { gte: inicioJanelaHumano(agora, JANELA_HUMANO_RECENTE_MS, conversa?.zeradoEm) },
     },
     select: { direcao: true, respondidaPorIa: true, criadoEm: true, tipo: true },
     take: 1,
@@ -119,7 +122,7 @@ export async function consultarHumanoRecente(conversaId: string, agora = new Dat
 async function estadoAtual(conversaId: string) {
   return prisma.conversaWhatsapp.findUnique({
     where: { id: conversaId },
-    select: { estado: true, janelaAbertaAte: true },
+    select: { estado: true, janelaAbertaAte: true, zeradoEm: true },
   });
 }
 
@@ -152,8 +155,10 @@ async function responder(params: ResponderLeadParams): Promise<void> {
     return;
   }
 
+  // Conversa de teste zerada (§10.24): histórico e limite de respostas da IA
+  // recomeçam no reset.
   const historico = await prisma.mensagemWhatsapp.findMany({
-    where: { conversaId },
+    where: { conversaId, ...(conversa.zeradoEm ? { criadoEm: { gte: conversa.zeradoEm } } : {}) },
     orderBy: [{ criadoEm: "asc" }, { id: "asc" }],
     select: { direcao: true, texto: true, tipo: true, respondidaPorIa: true },
   });

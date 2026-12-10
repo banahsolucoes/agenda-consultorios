@@ -818,6 +818,21 @@ Números de `WHATSAPP_NUMEROS_EQUIPE` (lista por vírgula; comparação ignora o
 
 **Testes**: `src/lib/whatsapp/comandoEquipe.test.ts`, `src/lib/ia/comandoEquipe.test.ts`.
 
+### 10.24 Zerar conversa de teste (2026-12-10)
+
+Para repetir testes sem esperar 24h. Botão **"Zerar conversa de teste"** no cabeçalho da conversa do inbox (`/whatsapp`), visível só quando o servidor devolve `podeZerarTeste` na lista (`GET /api/whatsapp/conversas`): papel com a capacidade `zerarConversaTeste` (só ADMIN) **e** telefone em `WHATSAPP_LEAD_TESTE_NUMEROS` (`podeZerarConversaTeste`, `src/lib/whatsapp/zerarTeste.ts`). A rota `POST /api/whatsapp/conversas/[id]/zerar-teste` refaz a mesma checagem (403 para qualquer outro número, inclusive para ADMIN).
+
+**Efeito** (nada é apagado): `estado = "aberta"` (limpa o encaminhamento pendente) e `ConversaWhatsapp.zeradoEm = agora` (migração `20261210120000_conversa_zerado_em`). A partir daí só contam mensagens de `zeradoEm` em diante:
+- regra "equipe escreveu nas últimas 24h": `consultarHumanoRecente` (modo lead, janela `inicioJanelaHumano`) e `carregarConversa` do modo paciente (`desdeZerado`);
+- encaminhamento pendente do modo paciente (`handoffPendente`);
+- histórico enviado à IA e limite de respostas da IA do lead.
+
+O inbox mostra um separador "— conversa de teste zerada em … —" no ponto do reset. Log de auditoria `WHATSAPP_ZERAR_CONVERSA_TESTE` (usuário, telefone, modo, conversa, estado anterior).
+
+**Não zera**: a trava "aviso de 30 min nas últimas 24h" do modo lead (§10.16; ela olha a conversa AGENDA do telefone) e a confirmação do dia.
+
+**Testes**: `zerarTeste.test.ts`, `conversas/[id]/zerar-teste/route.test.ts`, `responderPaciente.test.ts`, `responderLead.digitando.test.ts`.
+
 ## 11. Módulo Mentoria
 
 ### 10.1 Visão geral

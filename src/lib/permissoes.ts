@@ -19,7 +19,8 @@ export type Capacidade =
   | "atenderWhatsapp"
   | "conectarWhatsapp"
   | "furarTravaSemanal"
-  | "feriasColetivas";
+  | "feriasColetivas"
+  | "zerarConversaTeste";
 
 /**
  * Papel do usuário no sistema.
@@ -39,6 +40,8 @@ export type Papel = "ADMIN" | "PROFISSIONAL" | "OPERADOR";
  * uma operação que viola a cadência semanal do paciente (forcarCadencia).
  * feriasColetivas (2026-11-30): só ADMIN — empurrar em lote todas as sessões
  * a partir de uma data (e desfazer o último lote), ARCHITECTURE.md §17.
+ * zerarConversaTeste (2026-12-10): só ADMIN — "Zerar conversa de teste" no
+ * inbox, só para números de WHATSAPP_LEAD_TESTE_NUMEROS (§10.24).
  */
 export const capacidadesPorPapel: Record<Papel, Record<Capacidade, boolean>> = {
   ADMIN: {
@@ -58,6 +61,7 @@ export const capacidadesPorPapel: Record<Papel, Record<Capacidade, boolean>> = {
     conectarWhatsapp: true,
     furarTravaSemanal: true,
     feriasColetivas: true,
+    zerarConversaTeste: true,
   },
   PROFISSIONAL: {
     gerirPacientes: true,
@@ -76,6 +80,7 @@ export const capacidadesPorPapel: Record<Papel, Record<Capacidade, boolean>> = {
     conectarWhatsapp: false,
     furarTravaSemanal: false,
     feriasColetivas: false,
+    zerarConversaTeste: false,
   },
   OPERADOR: {
     gerirPacientes: true,
@@ -94,6 +99,7 @@ export const capacidadesPorPapel: Record<Papel, Record<Capacidade, boolean>> = {
     conectarWhatsapp: false,
     furarTravaSemanal: false,
     feriasColetivas: false,
+    zerarConversaTeste: false,
   },
 };
 
