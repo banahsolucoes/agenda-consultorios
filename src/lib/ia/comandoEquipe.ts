@@ -25,6 +25,7 @@ import {
   decidirComando,
   ehTextoComandoEquipe,
   normalizarInterpretacao,
+  podeSerPedidoDeAviso,
   pendentesDaPergunta,
   planejarAvisoSala,
   textoConfirmacaoEquipe,
@@ -187,6 +188,13 @@ async function processar(params: ComandoEquipeParams): Promise<void> {
 
   const hoje = await carregarSessoesDeHoje(clinicaId, agora);
   const pendentes = pendentesDaPergunta({ estado: conversa.estado, pergunta: await carregarPergunta(conversaId), agora, hoje });
+
+  // Conversa normal (sem falar de sala, entrar, esperar, chamar, avisar) não
+  // vai para a IA: silêncio, só o log.
+  if (!pendentes && !podeSerPedidoDeAviso(ultimaEntrada.texto)) {
+    await registrarLog(clinicaId, null, LOG_COMANDO_NAO_ENTENDIDO, `Mensagem da equipe sem comando, sem resposta: "${ultimaEntrada.texto}"`);
+    return;
+  }
 
   const interpretacao = await interpretar(conversaId, pendentes);
   const responder = (texto: string) => responderEquipe({ conversaId, telefoneEquipe, canal, texto });

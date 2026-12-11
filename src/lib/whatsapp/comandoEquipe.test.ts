@@ -8,6 +8,8 @@ import {
   decidirComando,
   ehNumeroEquipe,
   ehTextoComandoEquipe,
+  podeSerPedidoDeAviso,
+  sessoesDaVez,
   normalizarInterpretacao,
   numerosEquipe,
   pendentesDaPergunta,
@@ -32,6 +34,28 @@ const sessao = (id: string, nome: string, inicioMin: number, extra: Partial<Sess
 });
 const avisar = (paciente: string | null = null): InterpretacaoComando => ({ acao: "AVISAR_NA_SALA", paciente, opcao: null });
 const escolher = (opcao: number | null, paciente: string | null = null): InterpretacaoComando => ({ acao: "ESCOLHER_PACIENTE", paciente, opcao });
+
+describe("filtro antes da IA: pode ser pedido de aviso?", () => {
+  const comandos = [
+    "a paciente não está na sala",
+    "o paciente não está na sala",
+    "O Israel não está na sala",
+    "a Maria não está na sala",
+    "fulana não entrou",
+    "avise a Fulana para entrar",
+    "chama ela",
+    "manda ela entrar",
+    "estou esperando a Fulana",
+    "estou na sala",
+    "já estou na sala",
+    "Já tô na sala, avisa ela",
+    "avise a paciente que estou na sala",
+    "cadê a Ana?",
+  ];
+  const conversaNormal = ["bom dia", "obrigada", "vou almoçar", "e a avaliação de hoje?", "Ok", "Recebi algum contrato?", "Ela Mandou outro vídeo"];
+  it.each(comandos)("passa para a IA: %s", (t) => expect(podeSerPedidoDeAviso(t)).toBe(true));
+  it.each(conversaNormal)("conversa normal, silêncio sem IA: %s", (t) => expect(podeSerPedidoDeAviso(t)).toBe(false));
+});
 
 describe("só texto pode ser comando da equipe", () => {
   it("texto com conteúdo pode ser comando", () => expect(ehTextoComandoEquipe({ tipo: "text", texto: "avisa ela" })).toBe(true));
@@ -78,7 +102,17 @@ describe("nome e janela", () => {
   });
   it("em andamento ou começando em até 15 min", () => {
     const lista = [sessao("a", "Já acabou", -50), sessao("b", "Em andamento", -30), sessao("c", "Daqui a 10", 10), sessao("d", "Daqui a 20", 20)];
-    expect(sessoesNaJanela(lista, agora).map((s) => s.id)).toEqual(["b", "c"]);
+    expect(sessoesNaJanela(lista, agora).map((s) => s.id).sort()).toEqual(["b", "c"]);
+  });
+  it("sessão da vez: começou há até 20 min (atraso) ou começa em até 15 min tem prioridade", () => {
+    expect(sessoesDaVez([sessao("a", "A", -20)], agora).map((s) => s.id)).toEqual(["a"]);
+    expect(sessoesDaVez([sessao("a", "A", 15)], agora).map((s) => s.id)).toEqual(["a"]);
+    expect(sessoesDaVez([sessao("a", "A", 16)], agora)).toEqual([]);
+    // começou há 30 min e não terminou: ainda vale, se não houver outra mais perto
+    expect(sessoesDaVez([sessao("a", "A", -30)], agora).map((s) => s.id)).toEqual(["a"]);
+    // sessões coladas: a que começa agora ganha da que está no fim
+    expect(sessoesDaVez([sessao("a", "A", -40), sessao("b", "B", 5)], agora).map((s) => s.id)).toEqual(["b"]);
+    expect(sessoesDaVez([sessao("a", "A", -25), sessao("b", "B", -2)], agora).map((s) => s.id)).toEqual(["b"]);
   });
 });
 
@@ -120,10 +154,44 @@ describe("decidirComando", () => {
     expect(decidirComando({ interpretacao: avisar("Bia"), agora, hoje, pendentes: null })).toMatchObject({ tipo: "ENVIAR", sessao: { id: "b" } });
   });
 
-  it("nome citado sem sessão agora (só mais tarde) → pergunta, não envia", () => {
+  it("nome citado só com sessão mais tarde hoje (uma só) → envia para ela", () => {
     const hoje = [sessao("a", "Ana Souza", 5), sessao("b", "Bia Lima", 90)];
     const d = decidirComando({ interpretacao: avisar("Bia"), agora, hoje, pendentes: null });
-    expect(d).toMatchObject({ tipo: "PERGUNTAR", candidatos: [{ id: "b" }] });
+    expect(d).toMatchObject({ tipo: "ENVIAR", sessao: { id: "b" } });
+  });
+
+  it("nome com duas sessões hoje: prioridade para a da vez", () => {
+    const hoje = [sessao("a", "Maria Souza", -5), sessao("b", "Maria Lima", 120)];
+    expect(decidirComando({ interpretacao: avisar("Maria"), agora, hoje, pendentes: null })).toMatchObject({ tipo: "ENVIAR", sessao: { id: "a" } });
+  });
+
+  it("nome com duas sessões mais tarde, nenhuma da vez → pergunta qual", () => {
+    const hoje = [sessao("x", "Ana Souza", 0), sessao("a", "Maria Souza", 60), sessao("b", "Maria Lima", 120)];
+    const d = decidirComando({ interpretacao: avisar("Maria"), agora, hoje, pendentes: null });
+    expect(d).toMatchObject({ tipo: "PERGUNTAR", candidatos: [{ id: "a" }, { id: "b" }] });
+  });
+
+  it("nome que não existe hoje → pergunta com as sessões da vez", () => {
+    const hoje = [sessao("a", "Ana Souza", 0), sessao("b", "Bia Lima", 120)];
+    const d = decidirComando({ interpretacao: avisar("Carla"), agora, hoje, pendentes: null });
+    expect(d).toMatchObject({ tipo: "PERGUNTAR", candidatos: [{ id: "a" }] });
+    if (d.tipo === "PERGUNTAR") expect(d.texto).toContain('Não encontrei "Carla" nas sessões de hoje.');
+  });
+
+  it("caso de 11/12: sessão começou há 10 min, \"o Israel não está na sala\" → envia", () => {
+    const hoje = [sessao("i", "Israel Lopes teste", -10)];
+    expect(decidirComando({ interpretacao: avisar("Israel"), agora, hoje, pendentes: null })).toMatchObject({ tipo: "ENVIAR", sessao: { id: "i" } });
+    expect(decidirComando({ interpretacao: avisar(), agora, hoje, pendentes: null })).toMatchObject({ tipo: "ENVIAR", sessao: { id: "i" } });
+  });
+
+  it("paciente atrasada há 20 min ainda vale", () => {
+    const hoje = [sessao("a", "Ana Souza", -20), sessao("b", "Bia Lima", 120)];
+    expect(decidirComando({ interpretacao: avisar(), agora, hoje, pendentes: null })).toMatchObject({ tipo: "ENVIAR", sessao: { id: "a" } });
+  });
+
+  it("sessões coladas: às 14h40 chama a das 14h45, não a das 14h", () => {
+    const hoje = [sessao("a", "Ana Souza", -40), sessao("b", "Bia Lima", 5)];
+    expect(decidirComando({ interpretacao: avisar(), agora, hoje, pendentes: null })).toMatchObject({ tipo: "ENVIAR", sessao: { id: "b" } });
   });
 
   it("nome que não casa com a sessão de agora → pergunta (nunca envia para outra)", () => {

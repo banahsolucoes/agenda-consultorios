@@ -120,6 +120,33 @@ describe("processarComandoEquipe", () => {
     expect(auditoria.registrarLog).toHaveBeenCalledWith("cli1", null, "WHATSAPP_COMANDO_NAO_ENTENDIDO", expect.any(String));
   });
 
+  it.each(["bom dia", "obrigada", "vou almoçar", "e a avaliação de hoje?"])(
+    "conversa normal (\"%s\"): nem chama a IA, não responde nada, só registra no log",
+    async (texto) => {
+      prisma.mensagemWhatsapp.findFirst.mockImplementation(async (args: { where: { direcao?: string } }) =>
+        args.where.direcao === "entrada" ? { id: "m1", texto, tipo: "text" } : null
+      );
+      prisma.agendamento.findMany.mockResolvedValue([agendamento("a1", "Ana Souza", 5)]);
+      await processarComandoEquipe(params);
+      expect(anthropic.create).not.toHaveBeenCalled();
+      expect(envio.enviarMensagemLivre).not.toHaveBeenCalled();
+      expect(auditoria.registrarLog).toHaveBeenCalledWith("cli1", null, "WHATSAPP_COMANDO_NAO_ENTENDIDO", expect.stringContaining(texto));
+    }
+  );
+
+  it("caso de 11/12: \"O Israel não está na sala\" 10 min depois do início → avisa o Israel e confirma à Pâmela", async () => {
+    prisma.mensagemWhatsapp.findFirst.mockImplementation(async (args: { where: { direcao?: string } }) =>
+      args.where.direcao === "entrada" ? { id: "m1", texto: "O Israel não está na sala", tipo: "text" } : null
+    );
+    prisma.agendamento.findMany.mockResolvedValue([agendamento("i1", "Israel Lopes teste", -10)]);
+    ia({ acao: "AVISAR_NA_SALA", paciente: "Israel", opcao: null });
+    await processarComandoEquipe(params);
+    expect(textosEnviados()).toEqual([
+      [PACIENTE, expect.stringContaining("Olá, Israel! A Dra. Pâmela já está na sala")],
+      ["5511999041127", "Avisei Israel Lopes teste ✅"],
+    ]);
+  });
+
   it("áudio depois do pedido não cancela o pedido (só conta a última mensagem de texto)", async () => {
     prisma.agendamento.findMany.mockResolvedValue([agendamento("a1", "Ana Souza", 5)]);
     ia({ acao: "AVISAR_NA_SALA", paciente: null, opcao: null });

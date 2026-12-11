@@ -28,9 +28,24 @@ export const LOG_COMANDO_NAO_ENTENDIDO = "WHATSAPP_COMANDO_NAO_ENTENDIDO";
 export const TEMPLATE_AVISO_SALA = "aviso_dra_na_sala"; // botão URL https://meet.google.com/{{1}}
 export const TEMPLATE_AVISO_SALA_SEM_LINK = "aviso_dra_na_sala_sem_link"; // presencial ou link fora do padrão
 
+// Sessão "da vez" (ver sessoesDaVez): começou há até TOLERANCIA_ATRASO_MIN
+// (paciente atrasado), ou começa nos próximos JANELA_PROXIMA_SESSAO_MIN, ou
+// ainda está em andamento.
+export const TOLERANCIA_ATRASO_MIN = 20;
 export const JANELA_PROXIMA_SESSAO_MIN = 15;
 export const VALIDADE_PERGUNTA_MS = 30 * 60 * 1000;
 export const AVISO_REPETIDO_MS = 10 * 60 * 1000;
+
+// Filtro antes da IA: só texto que fala de sala, entrar, esperar, chamar ou
+// avisar pode ser pedido de aviso. O resto ("bom dia", "obrigada", "vou
+// almoçar", "e a avaliação de hoje?") é conversa normal: silêncio, sem gastar
+// IA. Com pergunta "qual paciente?" pendente o filtro não vale (a resposta
+// pode ser só "2" ou "Ana").
+const PALAVRAS_PEDIDO_AVISO =
+  /\b(salas?|entr(a|ar|ou|e|em|ando|ei)|esper\w*|aguard\w*|cham\w*|avis\w*|cade|atrasad\w*)\b/;
+export function podeSerPedidoDeAviso(texto: string): boolean {
+  return PALAVRAS_PEDIDO_AVISO.test(semAcento(texto));
+}
 
 // Só mensagem de texto (com conteúdo) pode ser comando da equipe. Áudio,
 // imagem, vídeo, documento, figurinha, reação, localização, botão etc. ficam
@@ -117,12 +132,29 @@ export interface SessaoCandidata {
   linkMeet: string | null;
 }
 
-// Em andamento (começou e não terminou) ou começando nos próximos 15 min.
+// Começou há até 20 min, começa nos próximos 15 min, ou ainda não terminou.
 export function sessoesNaJanela(sessoes: SessaoCandidata[], agora: Date): SessaoCandidata[] {
+  return sessoesDaVez(sessoes, agora, "todas");
+}
+
+// Sessões "da vez", em duas faixas de prioridade:
+//   1. começou há até 20 min (paciente atrasado) ou começa nos próximos 15 min;
+//   2. começou há mais de 20 min e ainda não terminou.
+// Devolve a primeira faixa que tiver sessão ("todas" = as duas juntas). Assim,
+// em sessões coladas (14h–14h45 e 14h45), às 14h40 vale a das 14h45. Duas
+// sessões na mesma faixa = dúvida: quem chama pergunta.
+export function sessoesDaVez(
+  sessoes: SessaoCandidata[],
+  agora: Date,
+  modo: "prioridade" | "todas" = "prioridade"
+): SessaoCandidata[] {
   const t = agora.getTime();
-  return sessoes.filter(
-    (s) => s.inicio.getTime() <= t + JANELA_PROXIMA_SESSAO_MIN * 60_000 && s.inicio.getTime() + s.duracaoMin * 60_000 > t
-  );
+  const limiteAtraso = t - TOLERANCIA_ATRASO_MIN * 60_000;
+  const inicio = (s: SessaoCandidata) => s.inicio.getTime();
+  const perto = sessoes.filter((s) => inicio(s) >= limiteAtraso && inicio(s) <= t + JANELA_PROXIMA_SESSAO_MIN * 60_000);
+  const emAndamento = sessoes.filter((s) => inicio(s) < limiteAtraso && inicio(s) + s.duracaoMin * 60_000 > t);
+  if (modo === "todas") return [...perto, ...emAndamento];
+  return perto.length > 0 ? perto : emAndamento;
 }
 
 // Sessões de hoje que ainda não terminaram (lista da pergunta quando não há
@@ -222,22 +254,23 @@ export function decidirComando(p: {
   }
 
   // AVISAR_NA_SALA
-  const janela = sessoesNaJanela(hoje, agora);
+  const restantes = sessoesRestantesDoDia(hoje, agora);
   if (i.paciente) {
-    const naJanela = janela.filter((s) => casaNome(i.paciente!, s.nome));
-    if (naJanela.length === 1) return unicaComTelefone(naJanela, hoje, agora);
-    if (naJanela.length > 1) return perguntar(`Mais de uma sessão agora com "${i.paciente}".`, naJanela);
-    // Citou alguém sem sessão agora: pergunta, mesmo que o nome exista mais
-    // tarde no dia (o aviso é para quem está na hora).
-    const noDia = sessoesRestantesDoDia(hoje, agora).filter((s) => casaNome(i.paciente!, s.nome));
-    return perguntar(
-      `Não encontrei sessão de "${i.paciente}" agora nem nos próximos ${JANELA_PROXIMA_SESSAO_MIN} minutos.`,
-      noDia.length > 0 ? noDia : sessoesRestantesDoDia(hoje, agora)
-    );
+    // Nome citado: procura nas sessões de hoje que ainda não terminaram, com
+    // prioridade para a sessão da vez; um só → avisa; mais de um → pergunta.
+    const comNome = restantes.filter((s) => casaNome(i.paciente!, s.nome));
+    if (comNome.length === 0) {
+      const opcoes = sessoesNaJanela(hoje, agora);
+      return perguntar(`Não encontrei "${i.paciente}" nas sessões de hoje.`, opcoes.length > 0 ? opcoes : restantes);
+    }
+    const daVez = sessoesDaVez(comNome, agora);
+    const escolhidas = daVez.length > 0 ? daVez : comNome;
+    if (escolhidas.length === 1) return unicaComTelefone(escolhidas, hoje, agora);
+    return perguntar(`Mais de uma sessão hoje com "${i.paciente}".`, escolhidas);
   }
+  const janela = sessoesDaVez(hoje, agora);
   if (janela.length === 1) return unicaComTelefone(janela, hoje, agora);
   if (janela.length > 1) return perguntar("Há mais de uma sessão agora.", janela);
-  const restantes = sessoesRestantesDoDia(hoje, agora);
   return perguntar(
     restantes.length > 0
       ? `Não encontrei sessão em andamento nem nos próximos ${JANELA_PROXIMA_SESSAO_MIN} minutos.`
