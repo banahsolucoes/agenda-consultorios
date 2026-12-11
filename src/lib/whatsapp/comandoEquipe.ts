@@ -32,7 +32,13 @@ export const JANELA_PROXIMA_SESSAO_MIN = 15;
 export const VALIDADE_PERGUNTA_MS = 30 * 60 * 1000;
 export const AVISO_REPETIDO_MS = 10 * 60 * 1000;
 
-export const TEXTO_NAO_ENTENDI = "Não entendi, pode reformular?";
+// Só mensagem de texto (com conteúdo) pode ser comando da equipe. Áudio,
+// imagem, vídeo, documento, figurinha, reação, localização, botão etc. ficam
+// só gravados, sem resposta: a equipe também conversa normalmente por esse
+// número. Pedido de texto não reconhecido também não recebe resposta.
+export function ehTextoComandoEquipe(m: { tipo: string | null; texto: string | null }): boolean {
+  return m.tipo === "text" && Boolean(m.texto?.trim());
+}
 
 // ---------------------------------------------------------------- números e flags
 

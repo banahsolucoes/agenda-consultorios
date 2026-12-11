@@ -19,11 +19,11 @@ import {
   LOG_AVISO_SALA,
   LOG_COMANDO_NAO_ENTENDIDO,
   LOG_COMANDO_PERGUNTA,
-  TEXTO_NAO_ENTENDI,
   TIPO_MENSAGEM_AVISO_SALA,
   TIPO_MENSAGEM_COMANDO_EQUIPE,
   avisoSalaModeloAtivo,
   decidirComando,
+  ehTextoComandoEquipe,
   normalizarInterpretacao,
   pendentesDaPergunta,
   planejarAvisoSala,
@@ -143,8 +143,10 @@ async function interpretar(
 ): Promise<InterpretacaoComando | "falha"> {
   const prompt = carregarPrompt();
   if (!prompt) return "falha";
+  // Entradas sem texto (áudio, figurinha...) ficam fora: não são comando e só
+  // confundiriam a interpretação.
   const recentes = await prisma.mensagemWhatsapp.findMany({
-    where: { conversaId },
+    where: { conversaId, OR: [{ direcao: { not: "entrada" } }, { tipo: "text" }] },
     orderBy: [{ criadoEm: "desc" }, { id: "desc" }],
     take: HISTORICO_COMANDO,
     select: { direcao: true, texto: true, tipo: true },
@@ -174,12 +176,14 @@ async function processar(params: ComandoEquipeParams): Promise<void> {
 
   const conversa = await prisma.conversaWhatsapp.findUnique({ where: { id: conversaId }, select: { estado: true } });
   if (!conversa) return;
+  // Rajada: só a última mensagem de texto. Áudio, figurinha etc. depois do
+  // pedido não o cancelam.
   const ultimaEntrada = await prisma.mensagemWhatsapp.findFirst({
-    where: { conversaId, direcao: "entrada" },
+    where: { conversaId, direcao: "entrada", tipo: "text" },
     orderBy: [{ criadoEm: "desc" }, { id: "desc" }],
-    select: { id: true, texto: true },
+    select: { id: true, texto: true, tipo: true },
   });
-  if (ultimaEntrada?.id !== mensagemId) return; // rajada: só a última mensagem
+  if (!ultimaEntrada || ultimaEntrada.id !== mensagemId || !ehTextoComandoEquipe(ultimaEntrada)) return;
 
   const hoje = await carregarSessoesDeHoje(clinicaId, agora);
   const pendentes = pendentesDaPergunta({ estado: conversa.estado, pergunta: await carregarPergunta(conversaId), agora, hoje });
@@ -197,10 +201,11 @@ async function processar(params: ComandoEquipeParams): Promise<void> {
   const decisao = decidirComando({ interpretacao, agora, hoje, pendentes });
   console.log("[comando equipe] decisão", { conversaId, acao: interpretacao.acao, decisao: decisao.tipo });
 
+  // Não é comando (a equipe também conversa por esse número): nenhuma
+  // resposta, só o log.
   if (decisao.tipo === "NAO_ENTENDI") {
     await definirEstado("aberta");
-    await registrarLog(clinicaId, null, LOG_COMANDO_NAO_ENTENDIDO, `Pedido da equipe não entendido: "${ultimaEntrada.texto}"`);
-    await responder(TEXTO_NAO_ENTENDI);
+    await registrarLog(clinicaId, null, LOG_COMANDO_NAO_ENTENDIDO, `Mensagem da equipe sem comando, sem resposta: "${ultimaEntrada.texto}"`);
     return;
   }
 

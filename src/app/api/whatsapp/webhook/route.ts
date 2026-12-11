@@ -5,7 +5,7 @@ import { responderMensagemWhatsapp } from "@/lib/ia/responderWhatsapp";
 import { consultarHumanoRecente, responderMensagemLead } from "@/lib/ia/responderLead";
 import { responderMensagemPaciente } from "@/lib/ia/responderPaciente";
 import { processarComandoEquipe } from "@/lib/ia/comandoEquipe";
-import { MODO_EQUIPE, ehNumeroEquipe } from "@/lib/whatsapp/comandoEquipe";
+import { MODO_EQUIPE, ehNumeroEquipe, ehTextoComandoEquipe } from "@/lib/whatsapp/comandoEquipe";
 import { decidirModoPaciente, iaPacienteHabilitada, somenteTestePaciente } from "@/lib/ia/pacienteRegras";
 import {
   estadoAposEcoHumano,
@@ -277,8 +277,10 @@ async function processarMensagensEntrada(clinicaId: string, telefone: string, me
 }
 
 // Número da equipe (WHATSAPP_NUMEROS_EQUIPE) no canal do consultório (§10.23):
-// conversa EQUIPE, nunca modo lead nem paciente. A última mensagem nova do lote
-// vai para o interpretador de comandos.
+// conversa EQUIPE, nunca modo lead nem paciente. Só texto pode ser comando: a
+// última mensagem de texto nova do lote vai para o interpretador. Áudio,
+// imagem, figurinha, reação etc. ficam só gravados, sem resposta (a equipe
+// também conversa normalmente por esse número).
 async function processarMensagensEquipe(
   clinicaId: string,
   telefone: string,
@@ -289,8 +291,15 @@ async function processarMensagensEquipe(
     modo: MODO_EQUIPE,
     canalWhatsAppId: canal.canalId,
   });
-  const ultima = novas[novas.length - 1];
-  if (!ultima) return;
+  if (novas.length === 0) return;
+  const ultima = [...novas].reverse().find((m) => ehTextoComandoEquipe(m));
+  if (!ultima) {
+    console.log("[comando equipe] mensagem sem texto, ignorada (sem resposta)", {
+      conversaId: conversa.id,
+      tipos: novas.map((m) => m.tipo),
+    });
+    return;
+  }
   console.log("[comando equipe] mensagem recebida", { conversaId: conversa.id, novas: novas.length });
   after(() =>
     processarComandoEquipe({ clinicaId, conversaId: conversa.id, mensagemId: ultima.id, telefoneEquipe: telefone, canal })

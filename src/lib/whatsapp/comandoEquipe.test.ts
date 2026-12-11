@@ -7,6 +7,7 @@ import {
   casaNome,
   decidirComando,
   ehNumeroEquipe,
+  ehTextoComandoEquipe,
   normalizarInterpretacao,
   numerosEquipe,
   pendentesDaPergunta,
@@ -31,6 +32,17 @@ const sessao = (id: string, nome: string, inicioMin: number, extra: Partial<Sess
 });
 const avisar = (paciente: string | null = null): InterpretacaoComando => ({ acao: "AVISAR_NA_SALA", paciente, opcao: null });
 const escolher = (opcao: number | null, paciente: string | null = null): InterpretacaoComando => ({ acao: "ESCOLHER_PACIENTE", paciente, opcao });
+
+describe("só texto pode ser comando da equipe", () => {
+  it("texto com conteúdo pode ser comando", () => expect(ehTextoComandoEquipe({ tipo: "text", texto: "avisa ela" })).toBe(true));
+  it("áudio, imagem, figurinha, reação, localização, documento, vídeo, botão: nunca", () => {
+    for (const tipo of ["audio", "image", "sticker", "reaction", "location", "document", "video", "button", "interactive", "unsupported"]) {
+      expect(ehTextoComandoEquipe({ tipo, texto: "" })).toBe(false);
+    }
+    expect(ehTextoComandoEquipe({ tipo: "button", texto: "Sim" })).toBe(false);
+  });
+  it("texto vazio: nunca", () => expect(ehTextoComandoEquipe({ tipo: "text", texto: "   " })).toBe(false));
+});
 
 describe("números da equipe", () => {
   const env = { WHATSAPP_NUMEROS_EQUIPE: "5511999041127, (11) 98888-7777" };

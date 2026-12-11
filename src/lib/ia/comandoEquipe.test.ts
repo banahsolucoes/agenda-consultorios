@@ -50,7 +50,7 @@ beforeEach(() => {
   vi.stubEnv("WHATSAPP_AVISO_SALA_MODELO_ATIVO", "");
   prisma.conversaWhatsapp.findUnique.mockResolvedValue({ estado: "aberta" });
   prisma.mensagemWhatsapp.findFirst.mockImplementation(async (args: { where: { direcao?: string } }) =>
-    args.where.direcao === "entrada" ? { id: "m1", texto: "avise a paciente que estou na sala" } : null
+    args.where.direcao === "entrada" ? { id: "m1", texto: "avise a paciente que estou na sala", tipo: "text" } : null
   );
   prisma.mensagemWhatsapp.findMany.mockResolvedValue([{ direcao: "entrada", texto: "avise a paciente que estou na sala", tipo: "text" }]);
   prisma.logAuditoria.findFirst.mockResolvedValue(null);
@@ -111,12 +111,24 @@ describe("processarComandoEquipe", () => {
     ]);
   });
 
-  it("pedido não entendido: responde \"Não entendi\" e não faz nada", async () => {
+  it("texto que não é comando (conversa normal): não responde nada, só registra no log", async () => {
     prisma.agendamento.findMany.mockResolvedValue([agendamento("a1", "Ana Souza", 5)]);
     ia({ acao: "NAO_ENTENDI", paciente: null, opcao: null });
     await processarComandoEquipe(params);
-    expect(textosEnviados()).toEqual([["5511999041127", "Não entendi, pode reformular?"]]);
+    expect(envio.enviarMensagemLivre).not.toHaveBeenCalled();
+    expect(prisma.mensagemWhatsapp.create).not.toHaveBeenCalled();
     expect(auditoria.registrarLog).toHaveBeenCalledWith("cli1", null, "WHATSAPP_COMANDO_NAO_ENTENDIDO", expect.any(String));
+  });
+
+  it("áudio depois do pedido não cancela o pedido (só conta a última mensagem de texto)", async () => {
+    prisma.agendamento.findMany.mockResolvedValue([agendamento("a1", "Ana Souza", 5)]);
+    ia({ acao: "AVISAR_NA_SALA", paciente: null, opcao: null });
+    await processarComandoEquipe(params);
+    expect(prisma.mensagemWhatsapp.findFirst.mock.calls[0][0].where).toMatchObject({ direcao: "entrada", tipo: "text" });
+    expect(prisma.mensagemWhatsapp.findMany.mock.calls[0][0].where).toMatchObject({
+      OR: [{ direcao: { not: "entrada" } }, { tipo: "text" }],
+    });
+    expect(textosEnviados().at(-1)).toEqual(["5511999041127", "Avisei Ana Souza ✅"]);
   });
 
   it("janela da paciente fechada e modelo desligado: não envia e explica à Pâmela", async () => {
@@ -143,7 +155,7 @@ describe("processarComandoEquipe", () => {
     prisma.agendamento.findMany.mockResolvedValue([agendamento("a1", "Ana Souza", 5)]);
     prisma.mensagemWhatsapp.findFirst.mockImplementation(async (args: { where: { direcao?: string; tipo?: string } }) =>
       args.where.direcao === "entrada"
-        ? { id: "m1", texto: "avisa ela" }
+        ? { id: "m1", texto: "avisa ela", tipo: "text" }
         : args.where.tipo === "aviso_sala"
           ? { criadoEm: new Date(agora - 3 * 60_000) }
           : null
@@ -163,7 +175,7 @@ describe("processarComandoEquipe", () => {
   });
 
   it("não é a última mensagem do lote (rajada): não faz nada", async () => {
-    prisma.mensagemWhatsapp.findFirst.mockResolvedValue({ id: "m2", texto: "x" });
+    prisma.mensagemWhatsapp.findFirst.mockResolvedValue({ id: "m2", texto: "x", tipo: "text" });
     await processarComandoEquipe(params);
     expect(anthropic.create).not.toHaveBeenCalled();
     expect(envio.enviarMensagemLivre).not.toHaveBeenCalled();
