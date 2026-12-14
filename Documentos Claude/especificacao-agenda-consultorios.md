@@ -589,6 +589,20 @@ Cerca de 2 minutos antes de cada sessão **online confirmada**, o paciente receb
 
 Detalhe técnico em `ARCHITECTURE.md` §10.25.
 
+### 11.16 Comando "avise a paciente que estou na sala", pelo WhatsApp do consultório (2026-12-10; Juba em 2026-12-14)
+
+As fonoaudiólogas (Pâmela e, desde 2026-12-14, Juba/Dra. Juliana) escrevem para o número do consultório pedindo para chamar a paciente ("estou na sala", "a Ana não entrou", "chama ela"). O sistema escolhe a sessão da vez e manda à paciente "Olá, {primeiro nome}! A Dra. já está na sala te esperando 😊" (com o link do Meet, se online), e responde a quem pediu "Avisei {nome} ✅". Na dúvida entre sessões, pergunta "Qual paciente devo avisar?". Áudio, foto e conversa normal ficam sem resposta.
+
+- **Quem pode**: os números de `WHATSAPP_NUMEROS_EQUIPE` (lista por vírgula). Todas têm os mesmos poderes.
+- **Sessões consideradas**: todas as sessões de hoje do consultório, de qualquer profissional (o sistema não sabe de quem é cada sessão). Se as duas tiverem sessão no mesmo horário, ele pergunta qual paciente, ou basta citar o nome da paciente no pedido.
+- **Conversa da paciente aberta** (ela escreveu nas últimas 24h): sai o texto livre, para qualquer profissional.
+- **Conversa fechada**: só por modelo da Meta.
+  - Com os modelos novos `aviso_dra_na_sala_v2` / `aviso_dra_na_sala_sem_link_v2` ligados (`WHATSAPP_AVISO_SALA_V2_ATIVO=true`), qualquer profissional; o texto não tem nome.
+  - Enquanto estiverem desligados: pedido da Pâmela (número em `WHATSAPP_NUMERO_PAMELA`) usa os modelos antigos, que dizem "Dra. Pâmela", só se `WHATSAPP_AVISO_SALA_MODELO_ATIVO=true`; pedido de outra profissional não envia nada e responde "Não consegui avisar a paciente: a conversa dela no WhatsApp está fechada. Avise por ligação." (fica no log de auditoria).
+- **Não repete**: a mesma sessão não recebe o aviso duas vezes em 10 minutos.
+
+Detalhe técnico em `ARCHITECTURE.md` §10.23.
+
 ---
 
 ## 12. Módulo Mentoria

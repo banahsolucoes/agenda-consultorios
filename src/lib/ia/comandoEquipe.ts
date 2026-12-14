@@ -22,7 +22,9 @@ import {
   TIPO_MENSAGEM_AVISO_SALA,
   TIPO_MENSAGEM_COMANDO_EQUIPE,
   avisoSalaModeloAtivo,
+  avisoSalaV2Ativo,
   decidirComando,
+  ehNumeroPamela,
   ehTextoComandoEquipe,
   normalizarInterpretacao,
   podeSerPedidoDeAviso,
@@ -234,7 +236,9 @@ async function processar(params: ComandoEquipeParams): Promise<void> {
   }
 
   await definirEstado("aberta");
-  await responder(await avisarPaciente({ clinicaId, canal, sessao: decisao.sessao, pedido: ultimaEntrada.texto, agora }));
+  await responder(
+    await avisarPaciente({ clinicaId, canal, sessao: decisao.sessao, pedido: ultimaEntrada.texto, agora, telefoneEquipe })
+  );
 }
 
 // Envia o aviso à paciente e devolve o texto da resposta à equipe.
@@ -244,6 +248,7 @@ async function avisarPaciente(p: {
   sessao: SessaoCandidata;
   pedido: string;
   agora: Date;
+  telefoneEquipe: string;
 }): Promise<string> {
   const { clinicaId, canal, sessao, agora } = p;
   const telefone = sessao.telefone!;
@@ -262,11 +267,17 @@ async function avisarPaciente(p: {
     select: { id: true, telefone: true, janelaAbertaAte: true, modo: true },
   });
   const conversaAberta = conversaJanelaAberta(telefone, conversas, agora);
-  const plano = planejarAvisoSala({ sessao, janelaAberta: Boolean(conversaAberta), modeloAtivo: avisoSalaModeloAtivo() });
+  const plano = planejarAvisoSala({
+    sessao,
+    janelaAberta: Boolean(conversaAberta),
+    modeloAtivo: avisoSalaModeloAtivo(),
+    modeloV2Ativo: avisoSalaV2Ativo(),
+    pedidoDaPamela: ehNumeroPamela(p.telefoneEquipe),
+  });
 
   if (plano.via === "nao_enviar") {
-    await registrarLog(clinicaId, null, LOG_AVISO_SALA, `NÃO enviado para ${sessao.nome} (sessão ${sessao.id}): ${plano.motivo}`);
-    return `Não consegui avisar ${sessao.nome}: ${plano.motivo}. Não enviei nada.`;
+    await registrarLog(clinicaId, null, LOG_AVISO_SALA, `NÃO enviado para ${sessao.nome} (sessão ${sessao.id}): ${plano.motivo}. Pedido: "${p.pedido}"`);
+    return plano.respostaEquipe ?? `Não consegui avisar ${sessao.nome}: ${plano.motivo}. Não enviei nada.`;
   }
 
   const resultado =

@@ -24,9 +24,16 @@ export const LOG_AVISO_SALA = "WHATSAPP_AVISO_SALA";
 export const LOG_COMANDO_PERGUNTA = "WHATSAPP_COMANDO_PERGUNTA";
 export const LOG_COMANDO_NAO_ENTENDIDO = "WHATSAPP_COMANDO_NAO_ENTENDIDO";
 
-// Modelos de Utilidade sugeridos (ainda não aprovados na Meta).
+// Modelos de Utilidade. Os originais têm "Dra. Pâmela" fixo no corpo: só
+// servem para pedido da Pâmela (WHATSAPP_NUMERO_PAMELA). Os _v2 dizem só
+// "Dra." e servem para qualquer profissional (WHATSAPP_AVISO_SALA_V2_ATIVO).
 export const TEMPLATE_AVISO_SALA = "aviso_dra_na_sala"; // botão URL https://meet.google.com/{{1}}
 export const TEMPLATE_AVISO_SALA_SEM_LINK = "aviso_dra_na_sala_sem_link"; // presencial ou link fora do padrão
+export const TEMPLATE_AVISO_SALA_V2 = "aviso_dra_na_sala_v2"; // botão URL https://meet.google.com/{{1}}
+export const TEMPLATE_AVISO_SALA_SEM_LINK_V2 = "aviso_dra_na_sala_sem_link_v2";
+// Resposta a quem pediu quando o modelo com o nome da Pâmela não pode ser usado.
+export const TEXTO_JANELA_FECHADA_OUTRA_PROFISSIONAL =
+  "Não consegui avisar a paciente: a conversa dela no WhatsApp está fechada. Avise por ligação.";
 
 // Sessão "da vez" (ver sessoesDaVez): começou há até TOLERANCIA_ATRASO_MIN
 // (paciente atrasado), ou começa nos próximos JANELA_PROXIMA_SESSAO_MIN, ou
@@ -59,13 +66,17 @@ export function ehTextoComandoEquipe(m: { tipo: string | null; texto: string | n
 
 // WHATSAPP_NUMEROS_EQUIPE: lista por vírgula, ponto e vírgula ou quebra de
 // linha; o número pode ter máscara.
-export function numerosEquipe(env: Env = process.env): string[] {
+function chavesDaLista(valor: string | undefined): string[] {
   const chaves = new Set<string>();
-  for (const item of (env.WHATSAPP_NUMEROS_EQUIPE ?? "").split(/[,;\n]+/)) {
+  for (const item of (valor ?? "").split(/[,;\n]+/)) {
     const chave = chaveTelefoneFunil(item.trim());
     if (chave) chaves.add(chave);
   }
   return [...chaves];
+}
+
+export function numerosEquipe(env: Env = process.env): string[] {
+  return chavesDaLista(env.WHATSAPP_NUMEROS_EQUIPE);
 }
 
 // Compara pela chave do Funil, que ignora o 9º dígito do celular BR (o "from"
@@ -75,8 +86,20 @@ export function ehNumeroEquipe(telefone: string, env: Env = process.env): boolea
   return Boolean(chave) && numerosEquipe(env).includes(chave!);
 }
 
+// WHATSAPP_NUMERO_PAMELA: número(s) da Pâmela dentro da equipe (mesmo
+// formato). Só o pedido dela pode usar os modelos antigos, que têm o nome
+// dela fixo. Vazio = ninguém usa os modelos antigos.
+export function ehNumeroPamela(telefone: string, env: Env = process.env): boolean {
+  const chave = chaveTelefoneFunil(telefone);
+  return Boolean(chave) && chavesDaLista(env.WHATSAPP_NUMERO_PAMELA).includes(chave!);
+}
+
 export function avisoSalaModeloAtivo(env: Env = process.env): boolean {
   return env.WHATSAPP_AVISO_SALA_MODELO_ATIVO === "true";
+}
+
+export function avisoSalaV2Ativo(env: Env = process.env): boolean {
+  return env.WHATSAPP_AVISO_SALA_V2_ATIVO === "true";
 }
 
 // ---------------------------------------------------------------- interpretação (saída da IA)
@@ -281,20 +304,40 @@ export function decidirComando(p: {
 
 // ---------------------------------------------------------------- envio à paciente
 
+// Sem nome da profissional: o mesmo aviso serve para qualquer uma.
 export function textoAvisoSala(nome: string): string {
+  return `Olá, ${primeiroNome(nome)}! A Dra. já está na sala te esperando 😊`;
+}
+
+// Corpo dos modelos antigos (aviso_dra_na_sala*), com o nome fixo: é o que a
+// paciente vê, gravado no histórico.
+function textoAvisoSalaModeloAntigo(nome: string): string {
   return `Olá, ${primeiroNome(nome)}! A Dra. Pâmela já está na sala te esperando 😊`;
 }
 
 export type PlanoAvisoSala =
   | { via: "livre"; texto: string; semLink: boolean }
   | { via: "modelo"; template: string; parametros: string[]; sufixoBotaoUrl: string | null; texto: string; semLink: boolean }
-  | { via: "nao_enviar"; motivo: string };
+  // respostaEquipe: texto exato para quem pediu (senão, o padrão com o motivo).
+  | { via: "nao_enviar"; motivo: string; respostaEquipe?: string };
 
-// Janela aberta → texto livre (com o link, se online). Fechada → modelo de
-// Utilidade, só com WHATSAPP_AVISO_SALA_MODELO_ATIVO=true: com botão do Meet
-// se o link estiver no padrão, senão a variante sem link.
-export function planejarAvisoSala(p: { sessao: SessaoCandidata; janelaAberta: boolean; modeloAtivo: boolean }): PlanoAvisoSala {
-  const { sessao, janelaAberta, modeloAtivo } = p;
+// Janela aberta → texto livre (com o link, se online), para qualquer
+// profissional. Fechada → modelo de Utilidade, com botão do Meet se o link
+// estiver no padrão, senão a variante sem link:
+//   - WHATSAPP_AVISO_SALA_V2_ATIVO=true → modelos _v2 (sem nome), para todas;
+//   - senão, pedido da Pâmela → modelos antigos (com o nome dela), só com
+//     WHATSAPP_AVISO_SALA_MODELO_ATIVO=true, como antes;
+//   - senão (outra profissional) → não envia: o modelo antigo diria
+//     "Dra. Pâmela" para a paciente de outra profissional.
+// pedidoDaPamela e modeloV2Ativo têm padrão "como antes da v2".
+export function planejarAvisoSala(p: {
+  sessao: SessaoCandidata;
+  janelaAberta: boolean;
+  modeloAtivo: boolean;
+  modeloV2Ativo?: boolean;
+  pedidoDaPamela?: boolean;
+}): PlanoAvisoSala {
+  const { sessao, janelaAberta, modeloAtivo, modeloV2Ativo = false, pedidoDaPamela = true } = p;
   const base = textoAvisoSala(sessao.nome);
   const link = sessao.ehOnline ? sessao.linkMeet?.trim() || null : null;
   const semLink = Boolean(sessao.ehOnline) && !link;
@@ -302,27 +345,40 @@ export function planejarAvisoSala(p: { sessao: SessaoCandidata; janelaAberta: bo
   if (janelaAberta) {
     return { via: "livre", texto: link ? `${base}\n\nLink da sessão: ${link}` : base, semLink };
   }
-  if (!modeloAtivo) {
+
+  let modelos: { comLink: string; semLink: string; corpo: string };
+  if (modeloV2Ativo) {
+    modelos = { comLink: TEMPLATE_AVISO_SALA_V2, semLink: TEMPLATE_AVISO_SALA_SEM_LINK_V2, corpo: base };
+  } else if (!pedidoDaPamela) {
+    return {
+      via: "nao_enviar",
+      motivo: `a janela de 24h está fechada, o pedido não é da Pâmela e o modelo ${TEMPLATE_AVISO_SALA_V2} ainda não está ativo`,
+      respostaEquipe: TEXTO_JANELA_FECHADA_OUTRA_PROFISSIONAL,
+    };
+  } else if (!modeloAtivo) {
     return { via: "nao_enviar", motivo: `a janela de 24h está fechada e o modelo ${TEMPLATE_AVISO_SALA} ainda não está ativo` };
+  } else {
+    modelos = { comLink: TEMPLATE_AVISO_SALA, semLink: TEMPLATE_AVISO_SALA_SEM_LINK, corpo: textoAvisoSalaModeloAntigo(sessao.nome) };
   }
+
   const codigo = sessao.ehOnline ? codigoReuniaoMeet(link) : null;
   if (codigo) {
     return {
       via: "modelo",
-      template: TEMPLATE_AVISO_SALA,
+      template: modelos.comLink,
       parametros: [primeiroNome(sessao.nome)],
       sufixoBotaoUrl: codigo,
-      // Corpo do modelo sugerido (o que a paciente vê), mais o link do botão.
-      texto: `${base} Toque no botão abaixo para entrar na sessão.\n[botão Entrar na sessão: ${link}]`,
+      // Corpo do modelo (o que a paciente vê), mais o link do botão.
+      texto: `${modelos.corpo} Toque no botão abaixo para entrar na sessão.\n[botão Entrar na sessão: ${link}]`,
       semLink: false,
     };
   }
   return {
     via: "modelo",
-    template: TEMPLATE_AVISO_SALA_SEM_LINK,
+    template: modelos.semLink,
     parametros: [primeiroNome(sessao.nome)],
     sufixoBotaoUrl: null,
-    texto: base,
+    texto: modelos.corpo,
     semLink: Boolean(sessao.ehOnline),
   };
 }
