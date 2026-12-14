@@ -483,7 +483,9 @@ async function processarEcosCoexistencia(canal: Extract<CanalWhatsAppResolvido, 
       });
     }
 
-    const novoEstado = estadoAposEcoHumano(conversa.estado);
+    // Regra "equipe escreveu, a IA cala" (§10.15) não vale para a conversa
+    // EQUIPE (§10.23): o comando/consulta seguinte é respondido normalmente.
+    const novoEstado = modoEco === MODO_EQUIPE ? null : estadoAposEcoHumano(conversa.estado);
     if (novoEstado) {
       await prisma.conversaWhatsapp.updateMany({
         where: { id: conversa.id, estado: conversa.estado },

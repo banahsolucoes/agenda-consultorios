@@ -801,7 +801,7 @@ Paciente com cadastro **ATIVO** escrevendo no número do consultório passa a se
 
 **Testes**: `pacienteRegras.test.ts`, `responderPaciente.test.ts`.
 
-### 10.23 Comandos da equipe pelo WhatsApp do consultório (2026-12-10)
+### 10.23 Comandos e consultas da equipe pelo WhatsApp do consultório (2026-12-10; consultas em 2026-12-14)
 
 Números de `WHATSAPP_NUMEROS_EQUIPE` (lista por vírgula; comparação ignora o 9º dígito; desde 2026-12-14 inclui a Juba/Dra. Juliana, além da Pâmela) escrevendo ao número do consultório viram **comandos**: conversa `modo "EQUIPE"` (fora do Funil, da IA do lead e do modo paciente). No número da AGENDA, mensagem desses números só é gravada, sem IA (como os números de aviso, §10.20). Ecos do celular para eles também vão para a conversa EQUIPE.
 
@@ -825,7 +825,21 @@ Números de `WHATSAPP_NUMEROS_EQUIPE` (lista por vírgula; comparação ignora o
 
 Envs: `WHATSAPP_NUMEROS_EQUIPE`, `WHATSAPP_NUMERO_PAMELA`, `WHATSAPP_AVISO_SALA_MODELO_ATIVO`, `WHATSAPP_AVISO_SALA_V2_ATIVO` (as duas últimas desligadas se ausentes).
 
-**Testes**: `src/lib/whatsapp/comandoEquipe.test.ts`, `src/lib/ia/comandoEquipe.test.ts`. Avaliação do prompt contra a IA real (fora do `npm test`, custa centavos): `AVALIAR_IA=1 npx vitest run src/lib/ia/comandoEquipe.eval.test.ts`.
+**Consultas da equipe (2026-12-14)** — a mesma IA (`prompts/comandos-equipe.md`) classifica também:
+- `CONSULTAR` + `consulta` (`TipoConsulta`): `PROXIMA_SESSAO` ("qual o próximo paciente?"), `AGENDA_DIA` + `data` AAAA-MM-DD ("quem eu tenho hoje / amanhã / na quarta?"), `SESSAO_PACIENTE` ("que horas é a sessão da Fulana?"), `PACOTE_PACIENTE` ("quantas sessões ainda tem?", "até quando vale o pacote?"), `MODALIDADE_PACIENTE` ("online ou presencial?", "qual o link?"), `CONFIRMACAO_PACIENTE` ("a Fulana confirmou?"); mais `paciente` e `incluirCanceladas`. O bloco "Situação" do prompt leva agora a data/hora de SP e um calendário (ontem, hoje, próximos 7 dias, com dia da semana: `blocoCalendario`) para a IA converter "amanhã"/"na quarta" em data. CONSULTAR sem tipo válido = NAO_ENTENDI.
+- `PEDIDO_ACAO`: pedido para marcar, desmarcar, cancelar, remarcar, confirmar, mandar link/mensagem à paciente, cobrar, cadastrar. **Nada é feito**: responde "Isso eu ainda não consigo fazer por aqui, o Israel vai cuidar." (`TEXTO_PEDIDO_ACAO`), manda `enviarAvisoEquipe` (§10.20, `WHATSAPP_TELEFONE_NOTIFICACAO_HUMANO`) com "⚠️ Pedido da equipe…/Nome: equipe/Telefone/Pedido" e grava log `WHATSAPP_PEDIDO_ACAO_EQUIPE`.
+
+Quem lê o banco e escreve a resposta é o código: `responderConsultaEquipe` (`src/lib/ia/consultaEquipe.ts`, **somente leitura**: só `findMany`/`findFirst`; um teste em `consultaEquipe.test.ts` falha se o arquivo tiver create/update/delete/upsert/raw/transaction) e as regras puras em `src/lib/whatsapp/consultaEquipe.ts`. Detalhes:
+- Sessões da **clínica toda** (não há profissional na sessão), de paciente ou de mentorado (marcadas "mentoria"). Canceladas e arquivadas ficam fora, a não ser com `incluirCanceladas`. Datas e horas em SP ("hoje (segunda-feira, 14/12) às 15h"); cada sessão leva modalidade (tipo da sessão, senão o do paciente) e ✅ se confirmada.
+- Próxima sessão (clínica): a próxima AGENDADA/REAGENDADA que ainda não começou; várias no mesmo horário → todas. Da paciente: a próxima que ainda não terminou (em andamento conta); sem nenhuma → a última realizada.
+- Pacote: `resumoPacotePaciente` do Funil (mesmo pacote de referência, feitas = REALIZADA + NAO_REALIZADA, faltam = a realizar, validade com férias).
+- Confirmação: `confirmada` → sim; `confirmacaoDiaResposta = "NAO"` → pediu para remarcar; `confirmacaoDiaEnviadaEm` sem resposta → enviada e sem resposta; senão não enviada.
+- **Paciente citada** (`resolverPaciente`): todas as palavras citadas como palavras inteiras do nome (`casaNome`), entre os pacientes da clínica. Nenhuma → "Não encontrei paciente com o nome…"; mais de uma → lista (até 8, com "(finalizada)"/"(cancelada)") e "Qual delas? Responda com o nome completo." — nunca escolhe, nem pela ativa; só desempata quando o citado é exatamente o nome completo de uma. A resposta só com o nome é classificada pela IA com o tipo da pergunta anterior (histórico). Sem nome → "De qual paciente?".
+- Falha no banco → "Não consegui consultar a agenda agora…". Toda consulta grava log `WHATSAPP_CONSULTA_EQUIPE` com o número, a pergunta, o tipo, o nome/dia e a resposta enviada. Uma pergunta "qual paciente devo avisar?" pendente é descartada.
+- **Filtro antes da IA** ampliado: `podeSerPedidoDeAviso` **ou** `podeSerConsultaOuPedido` (próximo, quem, hoje, amanhã, dias da semana, horário, sessão, paciente, pacote, agenda, link, online, presencial, confirm-, desmarc-, remarc-, cancel-, marca, quantos, quando, validade, avaliação). "ok", "kkk", "obrigada", "vou almoçar", áudio, foto e figurinha continuam em silêncio sem IA; texto que passa no filtro e a IA diz NAO_ENTENDI também fica sem resposta.
+- **Regra das 24h não vale para a equipe**: a conversa EQUIPE nunca passa a `aguardando_humano` por eco do celular (`processarEcosCoexistencia` pula `estadoAposEcoHumano` quando `modoEco === MODO_EQUIPE`), e `processarComandoEquipe` não consulta humano recente nem estado (exceto a pergunta pendente). Pacientes e leads não chegam aqui: só números de `WHATSAPP_NUMEROS_EQUIPE` entram em `processarMensagensEquipe`.
+
+**Testes**: `src/lib/whatsapp/comandoEquipe.test.ts`, `src/lib/whatsapp/consultaEquipe.test.ts`, `src/lib/ia/comandoEquipe.test.ts`. Avaliação do prompt contra a IA real (fora do `npm test`, custa centavos; inclui consultas com datas relativas e pedidos de ação): `AVALIAR_IA=1 npx vitest run src/lib/ia/comandoEquipe.eval.test.ts`.
 
 ### 10.24 Zerar conversa de teste (2026-12-10)
 

@@ -589,7 +589,7 @@ Cerca de 2 minutos antes de cada sessão **online confirmada**, o paciente receb
 
 Detalhe técnico em `ARCHITECTURE.md` §10.25.
 
-### 11.16 Comando "avise a paciente que estou na sala", pelo WhatsApp do consultório (2026-12-10; Juba em 2026-12-14)
+### 11.16 Comando "avise a paciente que estou na sala" e perguntas da equipe, pelo WhatsApp do consultório (2026-12-10; Juba e perguntas em 2026-12-14)
 
 As fonoaudiólogas (Pâmela e, desde 2026-12-14, Juba/Dra. Juliana) escrevem para o número do consultório pedindo para chamar a paciente ("estou na sala", "a Ana não entrou", "chama ela"). O sistema escolhe a sessão da vez e manda à paciente "Olá, {primeiro nome}! A Dra. já está na sala te esperando 😊" (com o link do Meet, se online), e responde a quem pediu "Avisei {nome} ✅". Na dúvida entre sessões, pergunta "Qual paciente devo avisar?". Áudio, foto e conversa normal ficam sem resposta.
 
@@ -600,6 +600,23 @@ As fonoaudiólogas (Pâmela e, desde 2026-12-14, Juba/Dra. Juliana) escrevem par
   - Com os modelos novos `aviso_dra_na_sala_v2` / `aviso_dra_na_sala_sem_link_v2` ligados (`WHATSAPP_AVISO_SALA_V2_ATIVO=true`), qualquer profissional; o texto não tem nome.
   - Enquanto estiverem desligados: pedido da Pâmela (número em `WHATSAPP_NUMERO_PAMELA`) usa os modelos antigos, que dizem "Dra. Pâmela", só se `WHATSAPP_AVISO_SALA_MODELO_ATIVO=true`; pedido de outra profissional não envia nada e responde "Não consegui avisar a paciente: a conversa dela no WhatsApp está fechada. Avise por ligação." (fica no log de auditoria).
 - **Não repete**: a mesma sessão não recebe o aviso duas vezes em 10 minutos.
+
+**Perguntas sobre a agenda (2026-12-14)**: pelo mesmo número, a equipe pode perguntar e a IA responde em uma mensagem curta, com nome, dia e horário de São Paulo:
+- "qual o próximo paciente e qual horário?" → a próxima sessão da clínica;
+- "quem eu tenho hoje / amanhã / na quarta?" → a lista do dia, com horário, nome, online/presencial e ✅ se confirmada;
+- "que horas é a sessão da Fulana?" → a próxima sessão dela (ou a última, se não tiver nenhuma agendada);
+- "quantas sessões a Fulana ainda tem?" / "até quando vale o pacote dela?" → feitas, faltam e validade (o mesmo pacote que aparece no Funil);
+- "a sessão da Fulana é online ou presencial?" / "qual o link da Fulana?" → a modalidade e o link do Meet da próxima sessão;
+- "a Fulana confirmou?" → confirmou, pediu para remarcar, recebeu a confirmação e não respondeu, ou ainda não recebeu.
+
+Regras:
+- **Só leitura**: a IA não cria, altera, confirma, remarca nem cancela nada. Se pedirem ("cancela a Ana", "remarca a Bia pra quinta", "manda o link pra Fulana"), ela responde "Isso eu ainda não consigo fazer por aqui, o Israel vai cuidar." e manda um aviso para o WhatsApp de notificação (`WHATSAPP_TELEFONE_NOTIFICACAO_HUMANO`).
+- **Só para a equipe**: só os números de `WHATSAPP_NUMEROS_EQUIPE`. Pacientes e leads seguem no fluxo de sempre, sem acesso a isso.
+- **Clínica toda**: considera as sessões de todas as profissionais (inclusive mentorias). Canceladas e arquivadas só aparecem se a pergunta pedir ("e as canceladas?").
+- **Nome**: se não achar a paciente, diz que não encontrou; se houver mais de uma com o nome parecido, lista e pergunta "Qual delas? Responda com o nome completo." — nunca escolhe sozinha.
+- **Conversa solta fica em silêncio**: áudio, foto, figurinha, "ok", "kkk", agradecimento e conversa pessoal não recebem resposta.
+- **Mensagem pelo celular não cala**: a regra "alguém da equipe escreveu pelo celular, a IA para por 24h" não vale para conversas com números da equipe.
+- **Registro**: toda pergunta e a resposta enviada ficam no log de auditoria, assim como os pedidos recusados.
 
 Detalhe técnico em `ARCHITECTURE.md` §10.23.
 

@@ -104,28 +104,57 @@ export function avisoSalaV2Ativo(env: Env = process.env): boolean {
 
 // ---------------------------------------------------------------- interpretação (saída da IA)
 
-export type AcaoComando = "AVISAR_NA_SALA" | "ESCOLHER_PACIENTE" | "NAO_ENTENDI";
+// AVISAR_NA_SALA e ESCOLHER_PACIENTE: aviso de sala. CONSULTAR: pergunta sobre
+// agenda/pacientes, respondida só com leitura do banco (consultaEquipe.ts).
+// PEDIDO_ACAO: pedido para criar/alterar/confirmar/remarcar/cancelar/enviar
+// algo: nunca é feito, vira resposta fixa + aviso à equipe.
+export type AcaoComando = "AVISAR_NA_SALA" | "ESCOLHER_PACIENTE" | "CONSULTAR" | "PEDIDO_ACAO" | "NAO_ENTENDI";
+const ACOES: AcaoComando[] = ["AVISAR_NA_SALA", "ESCOLHER_PACIENTE", "CONSULTAR", "PEDIDO_ACAO", "NAO_ENTENDI"];
+
+export type TipoConsulta =
+  | "PROXIMA_SESSAO" // "qual o próximo paciente?"
+  | "AGENDA_DIA" // "quem eu tenho hoje / amanhã / na quarta?"
+  | "SESSAO_PACIENTE" // "que horas é a sessão da Fulana?"
+  | "PACOTE_PACIENTE" // "quantas sessões a Fulana ainda tem?", "até quando vale o pacote?"
+  | "MODALIDADE_PACIENTE" // "é online ou presencial?", "qual o link da Fulana?"
+  | "CONFIRMACAO_PACIENTE"; // "a Fulana confirmou?"
+export const TIPOS_CONSULTA: TipoConsulta[] = [
+  "PROXIMA_SESSAO",
+  "AGENDA_DIA",
+  "SESSAO_PACIENTE",
+  "PACOTE_PACIENTE",
+  "MODALIDADE_PACIENTE",
+  "CONFIRMACAO_PACIENTE",
+];
 
 export interface InterpretacaoComando {
   acao: AcaoComando;
   paciente: string | null; // nome citado pela equipe, como foi escrito
   opcao: number | null; // número escolhido na lista da pergunta
+  // Só para CONSULTAR (ausente = null/false).
+  consulta?: TipoConsulta | null;
+  data?: string | null; // "YYYY-MM-DD" (AGENDA_DIA)
+  incluirCanceladas?: boolean;
 }
 
 export const INTERPRETACAO_SCHEMA = {
   type: "object",
   properties: {
-    acao: { type: "string", enum: ["AVISAR_NA_SALA", "ESCOLHER_PACIENTE", "NAO_ENTENDI"] },
+    acao: { type: "string", enum: ACOES },
     paciente: { anyOf: [{ type: "string" }, { type: "null" }] },
     opcao: { anyOf: [{ type: "integer" }, { type: "null" }] },
+    consulta: { anyOf: [{ type: "string", enum: TIPOS_CONSULTA }, { type: "null" }] },
+    data: { anyOf: [{ type: "string" }, { type: "null" }] },
+    incluirCanceladas: { type: "boolean" },
   },
-  required: ["acao", "paciente", "opcao"],
+  required: ["acao", "paciente", "opcao", "consulta", "data", "incluirCanceladas"],
   additionalProperties: false,
 } as const;
 
-// Saída inválida conta como "não entendi" (nunca age no escuro).
+// Saída inválida conta como "não entendi" (nunca age no escuro). CONSULTAR
+// sem tipo de consulta válido também.
 export function normalizarInterpretacao(bruto: unknown): InterpretacaoComando {
-  const naoEntendi: InterpretacaoComando = { acao: "NAO_ENTENDI", paciente: null, opcao: null };
+  const naoEntendi: InterpretacaoComando = { acao: "NAO_ENTENDI", paciente: null, opcao: null, consulta: null, data: null, incluirCanceladas: false };
   let dado: unknown = bruto;
   if (typeof bruto === "string") {
     try {
@@ -136,10 +165,21 @@ export function normalizarInterpretacao(bruto: unknown): InterpretacaoComando {
   }
   if (!dado || typeof dado !== "object") return naoEntendi;
   const o = dado as Record<string, unknown>;
-  if (o.acao !== "AVISAR_NA_SALA" && o.acao !== "ESCOLHER_PACIENTE" && o.acao !== "NAO_ENTENDI") return naoEntendi;
+  if (!ACOES.includes(o.acao as AcaoComando)) return naoEntendi;
+  const acao = o.acao as AcaoComando;
   const paciente = typeof o.paciente === "string" && o.paciente.trim() ? o.paciente.trim() : null;
   const opcao = typeof o.opcao === "number" && Number.isInteger(o.opcao) ? o.opcao : null;
-  return { acao: o.acao, paciente, opcao };
+  const consulta = TIPOS_CONSULTA.includes(o.consulta as TipoConsulta) ? (o.consulta as TipoConsulta) : null;
+  if (acao === "CONSULTAR" && !consulta) return naoEntendi;
+  const data = typeof o.data === "string" && /^\d{4}-\d{2}-\d{2}$/.test(o.data.trim()) ? o.data.trim() : null;
+  return {
+    acao,
+    paciente,
+    opcao,
+    consulta: acao === "CONSULTAR" ? consulta : null,
+    data: acao === "CONSULTAR" ? data : null,
+    incluirCanceladas: acao === "CONSULTAR" && o.incluirCanceladas === true,
+  };
 }
 
 // ---------------------------------------------------------------- sessões candidatas
@@ -255,7 +295,8 @@ export function decidirComando(p: {
 }): DecisaoComando {
   const { interpretacao: i, agora, hoje, pendentes } = p;
 
-  if (i.acao === "NAO_ENTENDI") return { tipo: "NAO_ENTENDI" };
+  // CONSULTAR e PEDIDO_ACAO são tratados antes (src/lib/ia/comandoEquipe.ts).
+  if (i.acao === "NAO_ENTENDI" || i.acao === "CONSULTAR" || i.acao === "PEDIDO_ACAO") return { tipo: "NAO_ENTENDI" };
 
   if (i.acao === "ESCOLHER_PACIENTE") {
     if (!pendentes || pendentes.length === 0) return { tipo: "NAO_ENTENDI" };

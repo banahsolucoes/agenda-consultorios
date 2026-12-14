@@ -12,6 +12,16 @@ import { conversaJanelaAberta } from "@/lib/whatsapp/linksDia";
 import { enviarMensagemLivre, enviarTemplateCorpo, enviarTemplateCorpoBotaoUrl } from "@/lib/whatsapp/enviarMensagem";
 import type { CanalWhatsAppResolvido } from "@/lib/whatsapp/canal";
 import { gravarSaidaNaConversaDoPaciente } from "@/lib/whatsapp/historicoConsultorio";
+import { enviarAvisoEquipe } from "@/lib/whatsapp/avisoEquipe";
+import { responderConsultaEquipe } from "@/lib/ia/consultaEquipe";
+import {
+  LOG_CONSULTA_EQUIPE,
+  LOG_PEDIDO_ACAO_EQUIPE,
+  TEXTO_PEDIDO_ACAO,
+  blocoCalendario,
+  podeSerConsultaOuPedido,
+  textoAvisoPedidoAcao,
+} from "@/lib/whatsapp/consultaEquipe";
 import {
   AVISO_REPETIDO_MS,
   ESTADO_COMANDO_PENDENTE,
@@ -35,14 +45,17 @@ import {
   type SessaoCandidata,
 } from "@/lib/whatsapp/comandoEquipe";
 
-// Comandos da equipe pelo WhatsApp do consultório (ARCHITECTURE.md §10.23).
-// Chamado pelo webhook via after() para mensagem de número de
-// WHATSAPP_NUMEROS_EQUIPE no canal do consultório. Nunca lança.
+// Comandos e consultas da equipe pelo WhatsApp do consultório
+// (ARCHITECTURE.md §10.23). Chamado pelo webhook via after() para mensagem de
+// número de WHATSAPP_NUMEROS_EQUIPE no canal do consultório. Nunca lança.
+// Consultas são só leitura (src/lib/ia/consultaEquipe.ts); pedido de mudança
+// nunca é feito: resposta fixa + aviso à equipe.
 
 export const CAMINHO_PROMPT_COMANDOS = "src/lib/whatsapp/prompts/comandos-equipe.md";
 const ANTHROPIC_TIMEOUT_MS = 20_000;
 const HISTORICO_COMANDO = 6;
 const TEXTO_FALHA_IA = "Não consegui interpretar agora (falha na IA). Não enviei nada, pode tentar de novo?";
+const TEXTO_FALHA_CONSULTA = "Não consegui consultar a agenda agora. Pode tentar de novo em instantes?";
 
 type CanalLead = Extract<CanalWhatsAppResolvido, { tipo: "LEAD" }>;
 
@@ -131,10 +144,11 @@ async function carregarPergunta(conversaId: string): Promise<{ criadoEm: Date; c
   }
 }
 
-function blocoSituacao(pendentes: SessaoCandidata[] | null): string {
-  if (!pendentes) return "## Situação\n- Pergunta pendente: não";
+function blocoSituacao(pendentes: SessaoCandidata[] | null, agora: Date): string {
+  const linhas = ["## Situação", blocoCalendario(agora)];
+  if (!pendentes) return [...linhas, "- Pergunta pendente: não"].join("\n");
   return [
-    "## Situação",
+    ...linhas,
     `- Pergunta pendente: sim ("qual paciente devo avisar?"), com ${pendentes.length} opções:`,
     ...pendentes.map((s, i) => `  ${i + 1}) ${s.nome}`),
   ].join("\n");
@@ -142,7 +156,8 @@ function blocoSituacao(pendentes: SessaoCandidata[] | null): string {
 
 async function interpretar(
   conversaId: string,
-  pendentes: SessaoCandidata[] | null
+  pendentes: SessaoCandidata[] | null,
+  agora: Date
 ): Promise<InterpretacaoComando | "falha"> {
   const prompt = carregarPrompt();
   if (!prompt) return "falha";
@@ -161,7 +176,7 @@ async function interpretar(
     const response = await client.messages.create({
       model: MODELO,
       max_tokens: 256,
-      system: `${prompt}\n\n${blocoSituacao(pendentes)}`,
+      system: `${prompt}\n\n${blocoSituacao(pendentes, agora)}`,
       output_config: { format: { type: "json_schema", schema: INTERPRETACAO_SCHEMA } },
       messages: turnos,
     });
@@ -191,20 +206,61 @@ async function processar(params: ComandoEquipeParams): Promise<void> {
   const hoje = await carregarSessoesDeHoje(clinicaId, agora);
   const pendentes = pendentesDaPergunta({ estado: conversa.estado, pergunta: await carregarPergunta(conversaId), agora, hoje });
 
-  // Conversa normal (sem falar de sala, entrar, esperar, chamar, avisar) não
-  // vai para a IA: silêncio, só o log.
-  if (!pendentes && !podeSerPedidoDeAviso(ultimaEntrada.texto)) {
+  // Conversa normal (sem falar de sala, entrar, esperar, chamar, avisar, nem
+  // de agenda, sessão, paciente, pacote, confirmação) não vai para a IA:
+  // silêncio, só o log.
+  if (!pendentes && !podeSerPedidoDeAviso(ultimaEntrada.texto) && !podeSerConsultaOuPedido(ultimaEntrada.texto)) {
     await registrarLog(clinicaId, null, LOG_COMANDO_NAO_ENTENDIDO, `Mensagem da equipe sem comando, sem resposta: "${ultimaEntrada.texto}"`);
     return;
   }
 
-  const interpretacao = await interpretar(conversaId, pendentes);
+  const interpretacao = await interpretar(conversaId, pendentes, agora);
   const responder = (texto: string) => responderEquipe({ conversaId, telefoneEquipe, canal, texto });
   const definirEstado = (estado: string) =>
     prisma.conversaWhatsapp.update({ where: { id: conversaId }, data: { estado } });
 
   if (interpretacao === "falha") {
     await responder(TEXTO_FALHA_IA);
+    return;
+  }
+
+  // Pergunta sobre agenda/pacientes: só leitura. Descarta uma pergunta "qual
+  // paciente devo avisar?" pendente.
+  if (interpretacao.acao === "CONSULTAR") {
+    let resposta: string;
+    try {
+      resposta = await responderConsultaEquipe({ clinicaId, interpretacao, agora });
+    } catch (erro) {
+      console.error(`[comando equipe] falha na consulta (conversa ${conversaId}):`, mensagemDeErro(erro));
+      resposta = TEXTO_FALHA_CONSULTA;
+    }
+    await definirEstado("aberta");
+    await responder(resposta);
+    await registrarLog(
+      clinicaId,
+      null,
+      LOG_CONSULTA_EQUIPE,
+      `Pergunta de ${telefoneEquipe}: "${ultimaEntrada.texto}" | Consulta: ${interpretacao.consulta}` +
+        `${interpretacao.paciente ? `, paciente "${interpretacao.paciente}"` : ""}${interpretacao.data ? `, dia ${interpretacao.data}` : ""}` +
+        ` | Resposta: "${resposta}"`
+    );
+    console.log("[comando equipe] consulta respondida", { conversaId, consulta: interpretacao.consulta });
+    return;
+  }
+
+  // Pedido de criar/alterar/confirmar/remarcar/cancelar/enviar: nada é feito.
+  if (interpretacao.acao === "PEDIDO_ACAO") {
+    await definirEstado("aberta");
+    await responder(TEXTO_PEDIDO_ACAO);
+    const avisos = await enviarAvisoEquipe(textoAvisoPedidoAcao(telefoneEquipe, ultimaEntrada.texto));
+    await registrarLog(
+      clinicaId,
+      null,
+      LOG_PEDIDO_ACAO_EQUIPE,
+      `Pedido de ${telefoneEquipe}: "${ultimaEntrada.texto}" | Resposta: "${TEXTO_PEDIDO_ACAO}" | Aviso à equipe: ${
+        avisos.length === 0 ? "não enviado (WHATSAPP_TELEFONE_NOTIFICACAO_HUMANO vazio)" : avisos.every((a) => a.sucesso) ? "enviado" : "falhou"
+      }`
+    );
     return;
   }
 

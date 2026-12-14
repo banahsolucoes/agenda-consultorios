@@ -104,7 +104,27 @@ describe("interpretação da IA", () => {
   it("saída inválida vira NAO_ENTENDI (nunca age no escuro)", () => {
     expect(normalizarInterpretacao("{").acao).toBe("NAO_ENTENDI");
     expect(normalizarInterpretacao({ acao: "MARCAR" }).acao).toBe("NAO_ENTENDI");
-    expect(normalizarInterpretacao('{"acao":"AVISAR_NA_SALA","paciente":" Ana ","opcao":null}')).toEqual(avisar("Ana"));
+    expect(normalizarInterpretacao('{"acao":"AVISAR_NA_SALA","paciente":" Ana ","opcao":null}')).toMatchObject(avisar("Ana"));
+  });
+  it("consulta: tipo, nome, data e canceladas", () => {
+    expect(
+      normalizarInterpretacao({ acao: "CONSULTAR", paciente: null, opcao: null, consulta: "AGENDA_DIA", data: "2026-12-16", incluirCanceladas: false })
+    ).toEqual({ acao: "CONSULTAR", paciente: null, opcao: null, consulta: "AGENDA_DIA", data: "2026-12-16", incluirCanceladas: false });
+    expect(
+      normalizarInterpretacao({ acao: "CONSULTAR", paciente: "Ana", opcao: null, consulta: "SESSAO_PACIENTE", data: "amanhã", incluirCanceladas: true })
+    ).toMatchObject({ consulta: "SESSAO_PACIENTE", paciente: "Ana", data: null, incluirCanceladas: true });
+  });
+  it("consulta sem tipo válido vira NAO_ENTENDI; campos de consulta só valem para CONSULTAR", () => {
+    expect(normalizarInterpretacao({ acao: "CONSULTAR", paciente: "Ana", opcao: null, consulta: "CANCELAR", data: null }).acao).toBe("NAO_ENTENDI");
+    expect(
+      normalizarInterpretacao({ acao: "PEDIDO_ACAO", paciente: "Ana", opcao: null, consulta: "AGENDA_DIA", data: "2026-12-16", incluirCanceladas: true })
+    ).toEqual({ acao: "PEDIDO_ACAO", paciente: "Ana", opcao: null, consulta: null, data: null, incluirCanceladas: false });
+  });
+  it("CONSULTAR e PEDIDO_ACAO nunca viram envio de aviso de sala", () => {
+    const hoje = [sessao("a", "Ana Souza", 5)];
+    for (const acao of ["CONSULTAR", "PEDIDO_ACAO"] as const) {
+      expect(decidirComando({ interpretacao: { acao, paciente: "Ana", opcao: null }, agora, hoje, pendentes: null }).tipo).toBe("NAO_ENTENDI");
+    }
   });
 });
 
