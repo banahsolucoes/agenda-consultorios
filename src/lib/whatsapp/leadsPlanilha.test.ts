@@ -11,6 +11,7 @@ import {
   textoColunaParaStatus,
   TEMPLATE_PRIMEIRO_CONTATO_LEAD_V2,
   modeloPrimeiroContatoLeadV2Ativo,
+  modeloPrimeiroContatoRecebido,
   textoHistoricoPrimeiroContato,
   validarTelefoneLead,
   type LinhaPlanilhaLead,
@@ -290,13 +291,32 @@ describe("números estrangeiros (§10.21)", () => {
 });
 
 describe("primeiro_contato_lead_v2", () => {
-  it("variável desligada por padrão; texto do histórico com a linha dos botões no fim", () => {
+  it("variável desligada por padrão", () => {
     expect(modeloPrimeiroContatoLeadV2Ativo({})).toBe(false);
     expect(modeloPrimeiroContatoLeadV2Ativo({ WHATSAPP_PRIMEIRO_CONTATO_LEAD_V2_ATIVO: "true" })).toBe(true);
     expect(TEMPLATE_PRIMEIRO_CONTATO_LEAD_V2).toBe("primeiro_contato_lead_v2");
-    const v2 = textoHistoricoPrimeiroContato("Ana", "voz e comunicação", true);
-    expect(v2).toBe(
-      `${textoHistoricoPrimeiroContato("Ana", "voz e comunicação")}\n\n👇 Toque em uma das opções abaixo para responder.`
+  });
+
+  it("grava o corpo real do _v2 (sem botões) com as variáveis", () => {
+    expect(textoHistoricoPrimeiroContato("Ana", "voz e comunicação", true)).toBe(
+      "Olá, Ana! Tudo bem? 😊\n\nAqui é a Daiane, sou assistente da Fono Pâmela Rachid.\n\nVi que você deixou seu contato no post do Instagram dela sobre *voz e comunicação*.\n\nMe conta: quais são hoje as suas queixas ou objetivos com a sua voz? Assim consigo te direcionar da melhor forma."
     );
+    expect(textoHistoricoPrimeiroContato("@ana$&", "$1", true)).toContain("Olá, @ana$&!");
+    expect(textoHistoricoPrimeiroContato("@ana$&", "$1", true)).toContain("*$1*");
+  });
+
+  it("identifica pelo histórico qual modelo a conversa recebeu", () => {
+    const modelo = (v2: boolean) => ({
+      direcao: "saida",
+      tipo: "primeiro_contato_lead",
+      texto: textoHistoricoPrimeiroContato("Ana", "voz", v2),
+    });
+    expect(modeloPrimeiroContatoRecebido([modelo(true), { direcao: "entrada", tipo: "text", texto: "oi" }])).toBe("v2");
+    expect(modeloPrimeiroContatoRecebido([modelo(false)])).toBe("v1");
+    expect(modeloPrimeiroContatoRecebido([{ direcao: "entrada", tipo: "text", texto: "oi" }])).toBeNull();
+    // Texto do _v2 em mensagem que não é o modelo não conta.
+    expect(
+      modeloPrimeiroContatoRecebido([{ direcao: "saida", tipo: "livre", texto: textoHistoricoPrimeiroContato("Ana", "voz", true) }])
+    ).toBeNull();
   });
 });

@@ -358,7 +358,7 @@ describe("prompts: quem é a Daiane (lead e paciente)", () => {
     it(`${arquivo}: resposta a "é robô?", feminino e nada inventado sobre a Dra.`, () => {
       const p = lerPrompt(arquivo);
       expect(p).toContain(
-        '"Sou a Daiane, o atendimento automático do consultório da Dra. Pâmela 😊 Se preferir falar com uma pessoa, é só me dizer."'
+        '"Sou a Daiane, o atendimento automático da Dra. Pâmela Rachid 😊 Se preferir falar com uma pessoa, é só me dizer."'
       );
       expect(p).toContain('nunca use "assistente digital". Fora dessa pergunta, não toque no assunto.');
       expect(p).not.toMatch(/"Sou a assistente digital/);
@@ -368,4 +368,65 @@ describe("prompts: quem é a Daiane (lead e paciente)", () => {
       expect(p).not.toContain("Vamos confirmar isso aqui");
     });
   }
+});
+
+describe("prompts: acolhimento natural, sem clichê (lead e paciente)", () => {
+  for (const arquivo of ["lead-consultorio.md", "paciente-consultorio.md"]) {
+    it(`${arquivo}: insegurança/travar conta como pessoal; sem clichês, sem "força", sem exclamação alegre`, () => {
+      const p = lerPrompt(arquivo);
+      expect(p).toContain("vergonha, travar ou a voz sumir na hora de falar), a PRIMEIRA");
+      expect(p).toContain("(insegurança, travar ou a voz sumir: 1 frase só)");
+      expect(p).toMatch(/"meus sentimentos", "força!", "idade é só um número"/);
+      expect(p).toContain('"perder sua mãe é muito grande"');
+      expect(p).toContain('nada de elogiar a "força" da pessoa');
+      expect(p).toContain('Em todo acolhimento, nenhuma exclamação alegre ("Que legal!", "Que bom!", "Que ótimo!")');
+      expect(p).toContain('Não agradeça a pessoa por ter contado: nada de "obrigada por contar"');
+      // Nenhum exemplo de tom agradece (o modelo copiaria).
+      for (const ex of p.match(/→ "\[nome\][^\n]*/g) ?? []) expect(ex).not.toMatch(/obrigad[ao] (por|pela)/i);
+    });
+  }
+
+  it("lead: depois de pergunta fora do roteiro (inclusive \"é robô?\"), retoma o roteiro", () => {
+    const p = lerPrompt("lead-consultorio.md");
+    expect(p).toContain('Depois de responder uma pergunta fora do roteiro (inclusive "é robô?"), retome o roteiro na mesma resposta');
+    expect(p).toContain('Depois dessa frase, retome o roteiro (veja "Ritmo da conversa").');
+  });
+});
+
+describe("prompts: identidade da Daiane — assistente da Dra. Pâmela, nunca do consultório (§10.31)", () => {
+  // Frases que a Daiane diz (entre aspas no prompt) ou a descrição de quem ela é.
+  const FALA_DE_SI = /(daiane|sou a|sou assistente|aqui é|atendimento automático|assistente)[^"\n]{0,40}\b(do consultório|da clínica|da equipe)/i;
+
+  for (const arquivo of ["lead-consultorio.md", "paciente-consultorio.md"]) {
+    it(`${arquivo}: apresenta-se como assistente da Dra. Pâmela Rachid e proíbe "do consultório/da clínica/da equipe"`, () => {
+      const p = lerPrompt(arquivo);
+      expect(p).toMatch(/^Você é a Daiane, assistente da Dra\. Pâmela Rachid/m);
+      expect(p).toContain('diga sempre "assistente da Dra. Pâmela Rachid" (ou "assistente da Fono Pâmela Rachid")');
+      expect(p).toContain('Nunca se apresente nem se descreva como "do consultório", "da clínica" ou "da equipe"');
+      expect(p).not.toContain("o atendimento automático do consultório");
+      expect(p).not.toContain("assistente da equipe");
+      expect(p).not.toContain("Fale em nome do consultório");
+      expect(p).not.toContain("fala em nome do consultório");
+      // Toda frase de apresentação entre aspas segue a regra.
+      for (const frase of p.match(/"[^"]*(Daiane|sou assistente)[^"]*"/g) ?? []) {
+        expect(frase, frase).toMatch(/assistente da (Dra\.|Fono) Pâmela Rachid|atendimento automático da Dra\. Pâmela Rachid|^"Daiane"$/);
+      }
+      // Fora da própria regra (que cita os termos proibidos), nenhuma fala de si com eles.
+      const semRegra = p.replace(/^- Quando falar de quem você é.*$/m, "");
+      expect(semRegra).not.toMatch(FALA_DE_SI);
+    });
+  }
+
+  it("lead: a apresentação usa \"assistente da Dra. Pâmela Rachid\"", () => {
+    const p = lerPrompt("lead-consultorio.md");
+    expect(p).toContain('"Me chamo Daiane, sou assistente da Dra. Pâmela Rachid."');
+    expect(p).not.toContain("assistente da Fonoaudióloga Dra.");
+  });
+
+  it("IA do número da agenda (responderWhatsapp.ts) também é a assistente da Dra. Pâmela Rachid", () => {
+    const codigo = readFileSync(path.join(process.cwd(), "src/lib/ia/responderWhatsapp.ts"), "utf-8");
+    expect(codigo).toContain("Você é a Daiane, assistente da Dra. Pâmela Rachid");
+    expect(codigo).not.toContain("assistente virtual de uma clínica");
+    expect(codigo).not.toContain("(assistente da clínica)");
+  });
 });

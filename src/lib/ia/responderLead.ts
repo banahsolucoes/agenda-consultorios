@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
 import { prisma } from "@/lib/prisma";
+import { modeloPrimeiroContatoRecebido } from "@/lib/whatsapp/leadsPlanilha";
 import { inicioJanelaHumano } from "@/lib/whatsapp/zerarTeste";
 import { MODELO, enviarNotificacaoHumano } from "@/lib/ia/responderWhatsapp";
 import {
@@ -191,6 +192,7 @@ async function responder(params: ResponderLeadParams): Promise<void> {
     nomeContato,
     palavraCta: palavraCta ?? null,
     origem: origem ?? "pessoa_escreveu",
+    modeloPlanilha: modeloPrimeiroContatoRecebido(historico),
   });
 
   let saida: SaidaLead | null;

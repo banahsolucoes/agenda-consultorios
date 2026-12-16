@@ -913,7 +913,7 @@ Código: `MENSAGEM_PASSAGEM_HUMANO` / `MENSAGEM_PASSAGEM_HUMANO_SOBRIA` (`leadRe
 
 O exemplo "Vamos confirmar isso aqui e já te retornamos" do prompt do lead (informação fora das instruções) também passou a ser a frase única.
 
-**Quem é a Daiane** (os dois prompts): se perguntarem direto se é robô, IA ou pessoa, a resposta é "Sou a Daiane, o atendimento automático do consultório da Dra. Pâmela 😊 Se preferir falar com uma pessoa, é só me dizer." (pedir para falar com uma pessoa já é motivo de passagem); nunca "assistente digital" e, fora dessa pergunta, o assunto não aparece. A Daiane fala de si sempre no feminino ("obrigada", "ocupada"). No "Nunca": afirmar sobre a Dra. Pâmela o que não está escrito no prompt (números, tipos de paciente, experiências como "já acompanhou muitos cantores"). Testes estáticos em `pacienteRegras.test.ts` ("prompts: quem é a Daiane").
+**Quem é a Daiane** (os dois prompts): se perguntarem direto se é robô, IA ou pessoa, a resposta é "Sou a Daiane, o atendimento automático da Dra. Pâmela Rachid 😊 Se preferir falar com uma pessoa, é só me dizer." (pedir para falar com uma pessoa já é motivo de passagem); nunca "assistente digital" e, fora dessa pergunta, o assunto não aparece. A Daiane fala de si sempre no feminino ("obrigada", "ocupada"). No "Nunca": afirmar sobre a Dra. Pâmela o que não está escrito no prompt (números, tipos de paciente, experiências como "já acompanhou muitos cantores"). Testes estáticos em `pacienteRegras.test.ts` ("prompts: quem é a Daiane").
 
 ### 10.29 Modelos _v2 com a linha dos botões (2026-12-16)
 
@@ -922,7 +922,7 @@ Todo modelo com botão termina com uma linha que diz o que tocar: botão de resp
 | Modelo novo | Variável | Código |
 |---|---|---|
 | `confirmacao_sessao_dia_v2` (prazo em {{4}}, "o horário será liberado") | `WHATSAPP_CONFIRMACAO_DIA_V2_ATIVO` | `confirmacaoDia.ts` (§10.18) |
-| `primeiro_contato_lead_v2` | `WHATSAPP_PRIMEIRO_CONTATO_LEAD_V2_ATIVO` | `leadsPlanilha.ts` / `leadsPlanilhaEnvio.ts` |
+| `primeiro_contato_lead_v2` (texto novo e **sem botões** desde 2026-12-16, ver §10.30) | `WHATSAPP_PRIMEIRO_CONTATO_LEAD_V2_ATIVO` | `leadsPlanilha.ts` / `leadsPlanilhaEnvio.ts` |
 | `lembrete_sessao_online_link_v2` (sem a frase do botão no meio; só quando `WHATSAPP_LEMBRETE_30MIN_MODELO_LINK` também está ligada) | `WHATSAPP_LEMBRETE_30MIN_ONLINE_LINK_V2_ATIVO` | `lembrete30min.ts` |
 | `lembrete_sessao_presencial_v2` ("ver como chegar") | `WHATSAPP_LEMBRETE_30MIN_PRESENCIAL_V2_ATIVO` | `lembrete30min.ts` |
 | `link_sessao_dia_v2` (sem a frase do botão no meio) | `WHATSAPP_LINK_SESSAO_DIA_V2_ATIVO` | `linksDia.ts` / `linksDiaEnvio.ts` |
@@ -959,6 +959,58 @@ Status e valores financeiros são **sempre derivados, nunca persistidos**:
 - Status da parcela: `ESTORNADA` se `estornoEm`; `PAGA` se `dataPagamento`; `CANCELADA` se o contrato está `CANCELADO`; senão `ABERTA` (`derivarStatusParcela`, `src/lib/mentoria.ts`).
 - Término do contrato: calculado como `assinaturaContrato + duracaoMeses` (`calcularTerminoContrato`), nunca uma coluna.
 - Valor de comissão: sempre recalculado a partir de `valorTotal`/`taxaImpostoPct`/`percentual`, nunca gravado numa coluna própria.
+
+### 10.30 Primeiro contato com o lead sem botões — `primeiro_contato_lead_v2` (2026-12-16)
+
+O `_v2` do §10.17 deixou de ter botões e termina perguntando a queixa (Marketing, `pt_BR`, `{{1}}` = primeiro nome, `{{2}}` = tema do post; mesmas variáveis do §10.17). Corpo enviado para análise na Meta, gravado no histórico por `textoHistoricoPrimeiroContato(nome, cta, true)`:
+
+```
+Olá, {{1}}! Tudo bem? 😊
+
+Aqui é a Daiane, sou assistente da Fono Pâmela Rachid.
+
+Vi que você deixou seu contato no post do Instagram dela sobre *{{2}}*.
+
+Me conta: quais são hoje as suas queixas ou objetivos com a sua voz? Assim consigo te direcionar da melhor forma.
+```
+
+Ligado por `WHATSAPP_PRIMEIRO_CONTATO_LEAD_V2_ATIVO = "true"` (ausente = `primeiro_contato_lead`, com os botões QUERO SABER MAIS / AGORA NÃO, sem mudança). O `tipo` da mensagem continua `primeiro_contato_lead` (status de entrega e trava de humano iguais).
+
+**Qual modelo a conversa recebeu**: `modeloPrimeiroContatoRecebido(historico)` (`leadsPlanilha.ts`) olha a saída `tipo = "primeiro_contato_lead"` do histórico: se o texto tem `PERGUNTA_PRIMEIRO_CONTATO_LEAD_V2` → `"v2"`, senão `"v1"`. Vale o que foi enviado, não o valor atual da variável (ligar/desligar não muda as conversas já abertas). Conversa de teste zerada (§10.24) depois do envio perde o modelo do histórico e volta a ser tratada como v1. `responderLead.ts` passa o resultado em `montarContexto({ modeloPlanilha })`, que acrescenta a linha `Modelo da planilha: v1 (…botões…)` ou `v2 (sem botões; já perguntou as queixas ou objetivos com a voz)` quando a origem é `"planilha"`.
+
+**Prompt** (`lead-consultorio.md`, etapa 1, "Modelo da planilha v2"): a primeira resposta escrita é a resposta à queixa — nunca o texto da etapa 3 ("Mas antes, nos conte o motivo…") nem "Que bom!".
+- queixa/objetivo → bloco 4 a 7 (acolhimento antes, se for pessoal, §10.27), validação ligada ao objetivo;
+- resposta vaga ("oi", "sim", "pode falar") → uma mensagem curta perguntando de novo com outras palavras, sem a Dra.; se vier vaga de novo, segue para o bloco 4 a 7 com o tema do post;
+- desinteresse → despedida + ENCERRAR (como o AGORA NÃO);
+- preço/local primeiro → regra de sempre ("Perguntas de preço e de local") e, na mensagem seguinte, a pergunta da queixa com outras palavras.
+
+Ajustes gerais do prompt feitos junto (valem também para o v1 e para quem escreveu primeiro), porque os testes com o modelo real mostraram o problema: (1) acolhimento não fala da voz como consequência do que aconteceu nem usa "faz sentido" ("faz sentido a voz ter mudado", "isso afetou sua voz"), e escreve "perder sua mãe", nunca na primeira pessoa; o exemplo "faz sentido esse desânimo" virou "dá para entender esse desânimo"; (2) a validação cita o objetivo sem prometer resultado ("voltar a cantar" sim; "com a voz que você tinha", "recuperar sua voz" não); (3) na pergunta de preço/local, nada de oferecer outras informações ("posso te passar também…") entre a resposta e a retomada.
+
+Segunda rodada de ajustes (lead e paciente, §10.27): (4) insegurança, vergonha, nervoso, travar ou a voz sumir na hora de falar **contam como pessoal** (antes a queixa "minha voz some e fico travada" ia direto para a validação com "Que legal…"): acolhimento de **1 frase** ("[nome], travar bem na hora de falar incomoda muito."); "quero falar melhor em público" sozinho continua não sendo pessoal; (5) português do dia a dia no acolhimento ("deve ter sido muito difícil", "imagino como foi duro"), sem construção estranha ("perder sua mãe é muito grande", "dor profunda") e sem elogiar a "força" da pessoa; (6) nenhuma exclamação alegre ("Que legal!", "Que bom!") em **nenhum** acolhimento, não só nos tristes; (7) o prompt do paciente proíbe os mesmos clichês do lead ("meus sentimentos", "força!", "idade é só um número"); (8) lead: depois de responder uma pergunta fora do roteiro (inclusive "é robô?"), retoma o roteiro na mesma resposta, numa mensagem separada; sem queixa ainda (v2), volta de leve à pergunta de queixas/objetivos. O exemplo "vergonha da minha voz… chorei" do prompt do lead virou um de "travar" numa situação bem específica (discurso no casamento da irmã), para a frase não servir pronta em outros casos (os exemplos continuam 3 e diferentes dos casos do eval). (9) Nenhum acolhimento agradece a pessoa por ter contado ("obrigada por contar/dividir/compartilhar", "obrigada pela sinceridade"), nos dois prompts; o exemplo do desânimo perdeu o "Obrigada por contar com tanta sinceridade". O eval do v2 exige **uma frase só** no acolhimento de insegurança e nenhum agradecimento. Testes estáticos em `pacienteRegras.test.ts` ("prompts: acolhimento natural, sem clichê"); no eval do v2, o caso "queixa" passou a ser uma queixa sem nada pessoal (rouquidão de quem dá aula) e entrou o caso "insegurança".
+
+**Testes**: `leadsPlanilha.test.ts` (corpo exato do v2, `$` nas variáveis, detecção v1/v2/nenhum), `leadRegras.test.ts` (linha do contexto e regras no prompt) e `primeiroContatoV2.eval.test.ts` — contra a IA de verdade, não roda no `npm test`: `AVALIAR_IA=1 npx vitest run src/lib/ia/primeiroContatoV2.eval.test.ts` (queixa, insegurança, resposta pessoal, vaga, desinteresse, "é robô?", preço).
+
+**Pré-requisito**: o modelo aprovado na WABA do consultório antes de ligar a variável; o nome `primeiro_contato_lead_v2` é o mesmo do §10.29, então o texto aprovado precisa ser este (sem botões).
+
+### 10.31 Identidade da Daiane: assistente da Dra. Pâmela Rachid (2026-12-16)
+
+A Daiane se apresenta e se descreve **sempre** como "assistente da Dra. Pâmela Rachid" ou "assistente da Fono Pâmela Rachid" — nunca "do consultório", "da clínica" ou "da equipe". Falar do lugar ("o consultório fica na Avenida Sagitário…") continua permitido. Resposta ao "é robô?" (lead e paciente, §10.28): "Sou a Daiane, o atendimento automático da Dra. Pâmela Rachid 😊 Se preferir falar com uma pessoa, é só me dizer."
+
+O que mudou:
+
+| Onde | Antes | Depois |
+|---|---|---|
+| `lead-consultorio.md`, 1ª linha | "assistente da equipe da Fonoaudióloga Dra. Pâmela Rachid, atendendo pelo WhatsApp do consultório" | "assistente da Dra. Pâmela Rachid (fonoaudióloga), atendendo pelo WhatsApp dela" |
+| `lead-consultorio.md`, "Quem você é" e etapa 1 (quem escreveu primeiro) | "Me chamo Daiane, sou assistente da Fonoaudióloga Dra. Pâmela Rachid." | "Me chamo Daiane, sou assistente da Dra. Pâmela Rachid." + regra explícita (nunca "do consultório/da clínica/da equipe") |
+| `lead-consultorio.md`, Estilo | "Fale em nome do consultório, no plural" | "Fale no plural ("nós"), em nome da Dra. Pâmela" |
+| `paciente-consultorio.md`, 1ª linha | "assistente da equipe da Fonoaudióloga Dra. Pâmela Rachid, respondendo pelo WhatsApp do consultório" | "assistente da Dra. Pâmela Rachid (fonoaudióloga), respondendo pelo WhatsApp dela" |
+| `paciente-consultorio.md`, "Quem você é" | "Você fala em nome do consultório… a pessoa já conhece o consultório." | "Você fala em nome da Dra. Pâmela… já conhece a Dra. Pâmela" + frase "Sou a Daiane, assistente da Dra. Pâmela Rachid." + a mesma regra |
+| os dois prompts, "é robô?" | "…o atendimento automático do consultório da Dra. Pâmela 😊…" | "…o atendimento automático da Dra. Pâmela Rachid 😊…" |
+| `responderWhatsapp.ts` (IA do número da agenda, responde pacientes) | "assistente virtual de uma clínica"; "tom da Daiane (assistente da clínica)" | "a Daiane, assistente da Dra. Pâmela Rachid"; "(assistente da Dra. Pâmela Rachid; nunca "do consultório", "da clínica" ou "da equipe")" |
+
+Sem mudança (conferido): os textos fixos de modelos e mensagens automáticas não falam de si como consultório/clínica (`primeiro_contato_lead` diz "sou assistente da Dra. Pâmela Rachid"; o `_v2`, §10.30, "sou assistente da Fono Pâmela Rachid"). Ficam como estão, por não irem ao lead/paciente como fala da Daiane: títulos internos dos prompts ("modo LEAD (consultório Fono Pâmela Rachid)"), a seção "Informações do consultório" (endereço e dados do lugar), as instruções internas de passagem "para a equipe" (o prompt já proíbe citar a equipe à pessoa), o marcador interno `(conversa iniciada pela clínica)` de `montarHistorico` (só a IA vê), rótulos do inbox ("Consultório"), logs e erros de API, e o aviso à equipe "⚠️ Pedido da equipe pelo WhatsApp do consultório".
+
+**Testes**: `pacienteRegras.test.ts` ("prompts: identidade da Daiane"): nos dois prompts, a 1ª linha e a regra estão lá, as frases antigas sumiram, toda frase entre aspas com "Daiane"/"sou assistente" usa "assistente da Dra./Fono Pâmela Rachid" (ou o "atendimento automático da Dra. Pâmela Rachid"), e nenhuma fala de si com "do consultório/da clínica/da equipe" fora da própria regra; `responderWhatsapp.ts` sem "uma clínica"/"assistente da clínica".
 
 ### 10.3 Regras de negócio centrais
 

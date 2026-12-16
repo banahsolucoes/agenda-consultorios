@@ -462,6 +462,10 @@ export interface ContextoLead {
   // "planilha" = recebeu o modelo da planilha (§10.17); é o valor que o prompt
   // (lead-consultorio.md, etapa 1) espera.
   origem: "pessoa_escreveu" | "planilha";
+  // Modelo da planilha que a conversa recebeu (modeloPrimeiroContatoRecebido).
+  // "v2" = primeiro_contato_lead_v2, sem botões, que já pergunta a queixa
+  // (§10.30). Ausente/null = modelo antigo, com botões.
+  modeloPlanilha?: "v1" | "v2" | null;
 }
 
 // Bloco de contexto anexado ao system prompt a cada chamada.
@@ -484,6 +488,11 @@ export function montarContexto(ctx: ContextoLead): string {
     `- Nome da pessoa: ${ctx.nomeContato ?? "desconhecido"}`,
     `- Palavra do CTA: ${ctx.palavraCta ?? "nenhuma"}`,
     `- Origem da conversa: ${ctx.origem === "planilha" ? "planilha (a pessoa recebeu o modelo enviado pela planilha)" : "pessoa_escreveu (a própria pessoa escreveu primeiro)"}`,
+    ...(ctx.origem === "planilha"
+      ? [
+          `- Modelo da planilha: ${ctx.modeloPlanilha === "v2" ? "v2 (sem botões; já perguntou as queixas ou objetivos com a voz)" : "v1 (com os botões QUERO SABER MAIS e AGORA NÃO)"}`,
+        ]
+      : []),
     "",
     "## Formato da resposta",
     "Responda só no formato estruturado pedido:",

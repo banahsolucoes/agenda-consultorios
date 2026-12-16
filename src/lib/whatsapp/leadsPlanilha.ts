@@ -11,10 +11,10 @@ export const PLANILHA_LEADS_ID = "1eJTW7gSQ_OVlKt4ncf1ZyUw7dj9gruELsB6pQwP4sZQ";
 export const PLANILHA_LEADS_ABA = "Página1";
 
 export const TEMPLATE_PRIMEIRO_CONTATO_LEAD = "primeiro_contato_lead";
-// Mesmo corpo + linha dos botões, mesmos botões. Só com
+// Sem botões: termina perguntando as queixas/objetivos (a IA trata a primeira
+// resposta escrita como essa resposta, §10.30). Mesmas variáveis. Só com
 // WHATSAPP_PRIMEIRO_CONTATO_LEAD_V2_ATIVO = "true" (ausente = modelo atual).
 export const TEMPLATE_PRIMEIRO_CONTATO_LEAD_V2 = "primeiro_contato_lead_v2";
-export const LINHA_BOTOES_RESPOSTA = "👇 Toque em uma das opções abaixo para responder.";
 
 export function modeloPrimeiroContatoLeadV2Ativo(env: Record<string, string | undefined>): boolean {
   return env.WHATSAPP_PRIMEIRO_CONTATO_LEAD_V2_ATIVO === "true";
@@ -237,9 +237,29 @@ export function textoColunaParaStatus(status: {
 const TEXTO_PRIMEIRO_CONTATO_LEAD =
   "Olá, {{1}}! ☀️☀️\nTudo bem com você?\n\nVocê deixou seu contato no Instagram da Fonoaudióloga Pâmela Rachid, pelo post que falava sobre *{{2}}*.\n\nMe chamo Daiane, sou assistente da Dra. Pâmela Rachid. Estamos aqui para te ajudar com o que precisar!\n\nQuer saber como podemos te ajudar com a sua voz?";
 
+// Pergunta final do primeiro_contato_lead_v2. Também é o que identifica, no
+// histórico, que a conversa começou pelo _v2 (modeloPrimeiroContatoRecebido).
+export const PERGUNTA_PRIMEIRO_CONTATO_LEAD_V2 = "Me conta: quais são hoje as suas queixas ou objetivos com a sua voz?";
+
+// Corpo do modelo aprovado primeiro_contato_lead_v2 ({{1}} = primeiro nome,
+// {{2}} = tema do post). Precisa continuar idêntico ao aprovado na Meta.
+const TEXTO_PRIMEIRO_CONTATO_LEAD_V2 =
+  "Olá, {{1}}! Tudo bem? 😊\n\nAqui é a Daiane, sou assistente da Fono Pâmela Rachid.\n\nVi que você deixou seu contato no post do Instagram dela sobre *{{2}}*.\n\n" +
+  `${PERGUNTA_PRIMEIRO_CONTATO_LEAD_V2} Assim consigo te direcionar da melhor forma.`;
+
 // Texto gravado no histórico: o corpo real do modelo com as variáveis
 // preenchidas (a IA vê esta fala como da clínica).
 export function textoHistoricoPrimeiroContato(nome: string, cta: string, v2 = false): string {
-  const corpo = v2 ? `${TEXTO_PRIMEIRO_CONTATO_LEAD}\n\n${LINHA_BOTOES_RESPOSTA}` : TEXTO_PRIMEIRO_CONTATO_LEAD;
+  const corpo = v2 ? TEXTO_PRIMEIRO_CONTATO_LEAD_V2 : TEXTO_PRIMEIRO_CONTATO_LEAD;
   return corpo.replace("{{1}}", () => nome).replace("{{2}}", () => cta);
+}
+
+// Qual modelo da planilha a conversa recebeu, pelo texto gravado no histórico
+// (a variável pode ter mudado depois do envio). null = nenhum no histórico.
+export function modeloPrimeiroContatoRecebido(
+  historico: { direcao: string; tipo?: string | null; texto: string }[]
+): "v1" | "v2" | null {
+  const modelo = historico.find((m) => m.direcao === "saida" && m.tipo === TIPO_MENSAGEM_PRIMEIRO_CONTATO_LEAD);
+  if (!modelo) return null;
+  return modelo.texto.includes(PERGUNTA_PRIMEIRO_CONTATO_LEAD_V2) ? "v2" : "v1";
 }

@@ -280,6 +280,26 @@ describe("montarContexto", () => {
     expect(ctx).toContain("Palavra do CTA: VOZ");
     expect(ctx).toContain("Origem da conversa: planilha");
     expect(carregarPromptPlanilha()).toContain('origem "planilha"');
+    expect(ctx).toContain("Modelo da planilha: v1");
+    expect(montarContexto({ agora: new Date(), nomeContato: "Ana", palavraCta: "VOZ", origem: "pessoa_escreveu" })).not.toContain(
+      "Modelo da planilha"
+    );
+  });
+
+  it("modelo v2 (§10.30): contexto avisa que a queixa já foi perguntada; prompt tem as regras do v2", () => {
+    const ctx = montarContexto({
+      agora: new Date("2026-11-06T21:30:00Z"),
+      nomeContato: "Ana",
+      palavraCta: "VOZ",
+      origem: "planilha",
+      modeloPlanilha: "v2",
+    });
+    expect(ctx).toContain("Modelo da planilha: v2 (sem botões; já perguntou as queixas ou objetivos com a voz)");
+    const prompt = carregarPromptPlanilha();
+    expect(prompt).toContain("**Modelo da planilha v1**");
+    expect(prompt).toContain("**Modelo da planilha v2**");
+    expect(prompt).toContain("a primeira resposta escrita da pessoa é a resposta à pergunta da queixa");
+    expect(prompt).toContain("Nunca pergunte a queixa de novo");
   });
 });
 
