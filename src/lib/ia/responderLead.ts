@@ -23,6 +23,7 @@ import {
   motivoParaNaoResponder,
   normalizarSaidaLead,
   planejarEnvios,
+  saidaLeadSemEmojisAlegres,
   tempoDigitacaoMs,
   type SaidaLead,
 } from "@/lib/ia/leadRegras";
@@ -224,6 +225,8 @@ async function responder(params: ResponderLeadParams): Promise<void> {
       });
       saida = garantida.saida;
     }
+    // Acolhimento de luto/doença: nenhum emoji alegre, nem nas frases fixas.
+    saida = saidaLeadSemEmojisAlegres(saida);
   } catch (erro) {
     console.error(`[lead ia] falha na API da Anthropic (conversa ${conversaId}):`, mensagemDeErro(erro));
     return;

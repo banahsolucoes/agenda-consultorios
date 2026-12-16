@@ -41,6 +41,9 @@ export interface SaidaLead {
   posicaoMidiaKit: number | null;
   passarParaHumano: { resumo: string } | null;
   encerrar: boolean;
+  // true quando a resposta acolhe luto, doença ou outra situação triste: a
+  // plataforma tira os emojis alegres de todas as mensagens (§10.27).
+  acolhimentoTriste?: boolean;
 }
 
 // Schema enviado ao modelo (output_config json_schema). A validação de
@@ -82,8 +85,13 @@ export const SAIDA_LEAD_SCHEMA = {
       ],
     },
     encerrar: { type: "boolean" },
+    acolhimentoTriste: {
+      type: "boolean",
+      description:
+        "true quando a primeira mensagem acolhe luto, doença ou outra situação triste que a pessoa contou. Nesse caso, nenhum emoji alegre na resposta.",
+    },
   },
-  required: ["mensagens", "passarParaHumano", "encerrar"],
+  required: ["mensagens", "passarParaHumano", "encerrar", "acolhimentoTriste"],
   additionalProperties: false,
 } as const;
 
@@ -160,7 +168,48 @@ export function normalizarSaidaLead(bruto: unknown): SaidaLead | null {
     posicaoMidiaKit = Math.max(mensagens.length - 1, 0); // antes da última
   }
 
-  return { mensagens, posicaoMidiaKit, passarParaHumano, encerrar: obj.encerrar };
+  return { mensagens, posicaoMidiaKit, passarParaHumano, encerrar: obj.encerrar, acolhimentoTriste: obj.acolhimentoTriste === true };
+}
+
+// ---------------------------------------------------------------------------
+// Acolhimento triste (§10.27): quando a resposta acolhe luto, doença ou outra
+// situação triste, nenhuma mensagem dela leva emoji alegre, nem as frases
+// fixas que a plataforma insere. 🙏 pode.
+
+export const EMOJIS_ALEGRES =
+  /(?:😊|😄|😃|😀|😁|😆|😂|🤣|🙂|☺|😉|😍|🥰|😘|🤩|🥳|😎|🤗|🎉|🎊|🎁|🎄|🎅|✨|🌟|⭐|🙌|👏|❤|♥|🧡|💛|💚|💙|💜|💖|💕|💗|💓|💞|😻)\uFE0F?/gu;
+
+export const MENSAGEM_PASSAGEM_HUMANO_SOBRIA = "Estamos verificando isso aqui e já te retornamos 🙏";
+
+// Tira os emojis alegres e arruma os espaços que sobram. As frases fixas de
+// retorno trocam o 😊 por 🙏.
+export function semEmojisAlegres(texto: string, frasesFixas: Record<string, string> = {}): string {
+  const fixa = frasesFixas[texto.trim()];
+  if (fixa) return fixa;
+  return texto
+    .replace(EMOJIS_ALEGRES, "")
+    .split("\n")
+    .map((linha) => linha.replace(/[ \t]{2,}/g, " ").replace(/[ \t]+([.,!?:;])/g, "$1").trim())
+    .join("\n")
+    .trim();
+}
+
+export function saidaLeadSemEmojisAlegres(saida: SaidaLead): SaidaLead {
+  if (!saida.acolhimentoTriste) return saida;
+  const fixas = { [MENSAGEM_PASSAGEM_HUMANO]: MENSAGEM_PASSAGEM_HUMANO_SOBRIA };
+  const mensagens: MensagemLead[] = [];
+  let posicaoMidiaKit = saida.posicaoMidiaKit;
+  saida.mensagens.forEach((m, i) => {
+    const texto = semEmojisAlegres(m.texto, fixas);
+    if (!texto) {
+      // Mensagem que era só emoji: some, e o mídia kit continua no mesmo lugar.
+      if (posicaoMidiaKit !== null && i < saida.posicaoMidiaKit!) posicaoMidiaKit--;
+      return;
+    }
+    const botoes = m.botoes.map((b) => semEmojisAlegres(b)).filter((b, j, todos) => b && todos.indexOf(b) === j);
+    mensagens.push({ texto, botoes });
+  });
+  return { ...saida, mensagens, posicaoMidiaKit };
 }
 
 // ---------------------------------------------------------------------------
@@ -440,5 +489,6 @@ export function montarContexto(ctx: ContextoLead): string {
     "- Ação ENVIAR_MIDIA_KIT: marque `enviarMidiaKitDepois: true` na mensagem que deve vir logo antes do PDF (a frase \"Esse é o material de apresentação da Dra. Pâmela Rachid.\"). O PDF é enviado logo depois dela e antes das mensagens seguintes. Marque no máximo uma mensagem.",
     "- `passarParaHumano`: { resumo } ou null (ação PASSAR_PARA_HUMANO).",
     "- `encerrar`: true para a ação ENCERRAR.",
+    "- `acolhimentoTriste`: true quando a primeira mensagem acolhe luto, doença ou outra situação triste (então nenhum emoji alegre na resposta; 🙏 pode), senão false.",
   ].join("\n");
 }

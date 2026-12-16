@@ -20,6 +20,9 @@ import {
   tempoDigitacaoMs,
   truncar,
   type SaidaLead,
+  MENSAGEM_PASSAGEM_HUMANO_SOBRIA,
+  saidaLeadSemEmojisAlegres,
+  semEmojisAlegres,
 } from "./leadRegras";
 
 const carregarPromptPlanilha = () =>
@@ -37,6 +40,7 @@ describe("normalizarSaidaLead", () => {
       ...base,
       posicaoMidiaKit: null,
       mensagens: [{ texto: "Oi!", botoes: ["QUERO", "AGORA NÃO"] }],
+      acolhimentoTriste: false,
     });
   });
 
@@ -512,5 +516,56 @@ describe("prompt: perguntas de preço e de local", () => {
   it("não ensina mais a responder só \"Já te passo os valores\"", () => {
     expect(prompt).not.toContain("Claro! Já te passo os valores");
     expect(prompt).toContain("Nunca termine uma resposta prometendo algo para depois");
+  });
+});
+
+describe("acolhimento triste: sem emoji alegre (lead)", () => {
+  const base = { posicaoMidiaKit: null, passarParaHumano: null, encerrar: false };
+
+  it("normalizar: acolhimentoTriste só é true quando o modelo manda true", () => {
+    const bruto = { mensagens: [{ texto: "Oi", botoes: [] }], passarParaHumano: null, encerrar: false };
+    expect(normalizarSaidaLead({ ...bruto, acolhimentoTriste: true })?.acolhimentoTriste).toBe(true);
+    expect(normalizarSaidaLead(bruto)?.acolhimentoTriste).toBe(false);
+  });
+
+  it("tira emojis alegres de todas as mensagens (inclusive frases do roteiro e botões); 🙏 fica", () => {
+    const saida = saidaLeadSemEmojisAlegres({
+      ...base,
+      acolhimentoTriste: true,
+      mensagens: [
+        { texto: "Ana, que fase difícil. Desejo que seu pai se recupere bem 🙏", botoes: [] },
+        { texto: "🎄✨ *ESPECIAL DE NATAL* ✨🎄\nde ~R$ 800,00~ por apenas *R$ 400,00* ❤️", botoes: [] },
+        { texto: "Prefere online ou presencial? 😊", botoes: ["Online 😊", "Presencial"] },
+      ],
+    });
+    expect(saida.mensagens).toEqual([
+      { texto: "Ana, que fase difícil. Desejo que seu pai se recupere bem 🙏", botoes: [] },
+      { texto: "*ESPECIAL DE NATAL*\nde ~R$ 800,00~ por apenas *R$ 400,00*", botoes: [] },
+      { texto: "Prefere online ou presencial?", botoes: ["Online", "Presencial"] },
+    ]);
+  });
+
+  it("a frase fixa de passagem vira a versão com 🙏; mensagem só de emoji some e o mídia kit fica no lugar", () => {
+    const saida = saidaLeadSemEmojisAlegres({
+      ...base,
+      acolhimentoTriste: true,
+      posicaoMidiaKit: 2,
+      mensagens: [
+        { texto: "🎉", botoes: [] },
+        { texto: "Esse é o material de apresentação da Dra. Pâmela Rachid.", botoes: [] },
+        { texto: MENSAGEM_PASSAGEM_HUMANO, botoes: [] },
+      ],
+    });
+    expect(saida.mensagens.map((m) => m.texto)).toEqual([
+      "Esse é o material de apresentação da Dra. Pâmela Rachid.",
+      MENSAGEM_PASSAGEM_HUMANO_SOBRIA,
+    ]);
+    expect(saida.posicaoMidiaKit).toBe(1);
+  });
+
+  it("sem acolhimento triste, nada muda", () => {
+    const saida = { ...base, acolhimentoTriste: false, mensagens: [{ texto: "Que bom! 😊", botoes: [] }] };
+    expect(saidaLeadSemEmojisAlegres(saida)).toBe(saida);
+    expect(semEmojisAlegres("Oi 😊 tudo bem?")).toBe("Oi tudo bem?");
   });
 });

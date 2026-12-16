@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
   FRASE_ENCAMINHAR,
+  FRASE_ENCAMINHAR_SOBRIA,
   aplicarTravasPaciente,
   decidirModoPaciente,
   handoffPendente,
@@ -10,6 +11,7 @@ import {
   montarContextoPaciente,
   motivoNaoResponderPaciente,
   normalizarSaidaPaciente,
+  saidaPacienteSemEmojisAlegres,
   somenteTestePaciente,
   type SaidaPaciente,
 } from "./pacienteRegras";
@@ -135,8 +137,9 @@ describe("normalizarSaidaPaciente", () => {
     expect(normalizarSaidaPaciente('{"mensagens":[" a ","","b","c","d"],"passarParaHumano":null}')).toEqual({
       mensagens: ["a", "b", "c"],
       passarParaHumano: null,
+      acolhimentoTriste: false,
     });
-    expect(normalizarSaidaPaciente({ mensagens: [], passarParaHumano: null })).toEqual({ mensagens: [], passarParaHumano: null });
+    expect(normalizarSaidaPaciente({ mensagens: [], passarParaHumano: null })).toEqual({ mensagens: [], passarParaHumano: null, acolhimentoTriste: false });
   });
   it("estrutura inválida → null", () => {
     expect(normalizarSaidaPaciente("{")).toBeNull();
@@ -222,5 +225,98 @@ describe("prompts: horários", () => {
     expect(p).toContain("segundas e quartas, das 14h às 19h; terças e quintas, das 8h30 às 12h");
     expect(p).toContain("Só informe se a pessoa perguntar em que dia ou horário pode agendar a avaliação");
     expect(p).not.toContain("segundas e quartas à tarde; terças e quintas pela manhã");
+  });
+});
+
+// Acolhimento quando a pessoa conta algo pessoal (ARCHITECTURE.md §10.27).
+// O comportamento com a IA de verdade fica em acolhimento.eval.test.ts.
+describe("prompts: acolhimento", () => {
+  const SECAO = "## Acolhimento: quando a pessoa conta algo pessoal";
+
+  for (const arquivo of ["lead-consultorio.md", "paciente-consultorio.md"]) {
+    it(`${arquivo}: 1ª mensagem acolhe (nome, palavras próprias, sem elogio), sem diagnóstico, sem forçar`, () => {
+      const p = lerPrompt(arquivo);
+      expect(p).toContain(SECAO);
+      expect(p).toMatch(/perda, a morte de alguém, doença, a idade, insegurança, frustração, medo/);
+      expect(p).toMatch(/a PRIMEIRA mensagem da sua resposta é só de acolhimento/);
+      expect(p).toMatch(/Comece pelo (primeiro )?nome da pessoa/);
+      expect(p).toMatch(/Reconheça com as suas palavras o que ela contou/);
+      expect(p).toMatch(/não fale da Dra\. Pâmela/);
+      expect(p).toMatch(/não prometa resultado/);
+      expect(p).toMatch(/não acolha à força/);
+      expect(p).toMatch(/nunca copie as frases/i);
+      // 2 ou 3 exemplos curtos, com marcador de nome (nunca o nome de uma pessoa real).
+      const exemplos = p.match(/→ "\[nome\], /g) ?? [];
+      expect(exemplos.length).toBeGreaterThanOrEqual(2);
+      expect(exemplos.length).toBeLessThanOrEqual(3);
+      // Os exemplos não repetem os casos do teste com o modelo real (acolhimento.eval.test.ts).
+      expect(p).not.toMatch(/sinto muito pela perda|igreja|professor faleceu|mãe faleceu/);
+    });
+
+    it(`${arquivo}: luto, doença ou situação triste → nenhum emoji alegre; 🙏 pode`, () => {
+      const p = lerPrompt(arquivo);
+      expect(p).toMatch(/Luto, doença ou outra situação triste: nenhum emoji alegre \(😊 😄 🙂 🎉 ✨ 🙌 ❤️ e parecidos\) em NENHUMA mensagem dessa resposta/);
+      expect(p).toContain("🙏 pode");
+      expect(p).toContain("marque `acolhimentoTriste: true`");
+    });
+
+    it(`${arquivo}: nenhuma frase pronta "Entendi perfeitamente" para copiar`, () => {
+      const p = lerPrompt(arquivo);
+      // Só aparece dentro da regra que proíbe usá-la.
+      expect(p).not.toMatch(/^"Entendi perfeitamente/m);
+      expect(p).not.toMatch(/"Entendi perfeitamente\. /);
+      expect(p).toMatch(/(Abrir uma mensagem|Nunca abra uma mensagem) com "Entendi perfeitamente"/);
+    });
+  }
+
+  it("modo lead: acolhimento é a 1ª mensagem do bloco 4–7 e a validação se liga ao objetivo", () => {
+    const p = lerPrompt("lead-consultorio.md");
+    expect(p).toContain("a primeira mensagem desse bloco é o acolhimento");
+    expect(p).toContain("(o bloco fica com 5 mensagens)");
+    expect(p).toContain("**4. Validação** (sempre com as suas palavras, ligada ao que a pessoa contou)");
+    expect(p).toContain("citando esse objetivo com as palavras dela");
+    expect(p).toContain("Emendar elogio da Dra. Pâmela na mesma mensagem do acolhimento.");
+    // O conteúdo da autoridade continua lá.
+    expect(p).toContain("expert em Comunicação e Voz profissional, tem mais de 25 anos de experiência");
+  });
+
+  it("lead: validação de caso complexo (gagueira, nódulos...) acolhe sem prometer prazo nem resultado", () => {
+    const p = lerPrompt("lead-consultorio.md");
+    expect(p).toContain("Você está em ótimas mãos!");
+    expect(p).toContain("Não acrescente prazo nem resultado a essa validação");
+    // Nenhum texto pronto ou informação diz que há resultado já na primeira sessão.
+    expect(p).not.toMatch(/perceberam resultados/);
+    expect(p).not.toMatch(/relatos de resultados/);
+  });
+});
+
+describe("acolhimento triste: sem emoji alegre (paciente)", () => {
+  it("normalizar: acolhimentoTriste só é true quando o modelo manda true", () => {
+    expect(normalizarSaidaPaciente({ mensagens: ["Oi"], passarParaHumano: null, acolhimentoTriste: true })?.acolhimentoTriste).toBe(true);
+    expect(normalizarSaidaPaciente({ mensagens: ["Oi"], passarParaHumano: null })?.acolhimentoTriste).toBe(false);
+  });
+
+  it("tira os emojis alegres de todas as mensagens e troca a frase de encaminhar pela versão com 🙏", () => {
+    const saida: SaidaPaciente = {
+      mensagens: ["Bia, sinto muito 😊 que fase difícil 🙏", FRASE_ENCAMINHAR],
+      passarParaHumano: { resumo: "Falta por luto" },
+      acolhimentoTriste: true,
+    };
+    expect(saidaPacienteSemEmojisAlegres(saida).mensagens).toEqual(["Bia, sinto muito que fase difícil 🙏", FRASE_ENCAMINHAR_SOBRIA]);
+    expect(FRASE_ENCAMINHAR_SOBRIA).toBe("Vou encaminhar para a equipe e já te retornamos 🙏");
+  });
+
+  it("sem acolhimento triste, nada muda", () => {
+    const saida: SaidaPaciente = { mensagens: [FRASE_ENCAMINHAR], passarParaHumano: { resumo: "x" }, acolhimentoTriste: false };
+    expect(saidaPacienteSemEmojisAlegres(saida)).toBe(saida);
+  });
+
+  it("a frase inserida pelas travas também sai sem 😊 (filtro depois das travas)", () => {
+    const travada = aplicarTravasPaciente({ mensagens: ["Bia, que fase difícil."], passarParaHumano: { resumo: "luto" }, acolhimentoTriste: true });
+    expect(travada.saida.mensagens).toEqual(["Bia, que fase difícil.", FRASE_ENCAMINHAR]);
+    expect(saidaPacienteSemEmojisAlegres(travada.saida).mensagens).toEqual(["Bia, que fase difícil.", FRASE_ENCAMINHAR_SOBRIA]);
+    // Resposta bloqueada (citou valor) mantém a marca.
+    const bloqueada = aplicarTravasPaciente({ mensagens: ["Custa R$ 400"], passarParaHumano: null, acolhimentoTriste: true });
+    expect(saidaPacienteSemEmojisAlegres(bloqueada.saida).mensagens).toEqual([FRASE_ENCAMINHAR_SOBRIA]);
   });
 });

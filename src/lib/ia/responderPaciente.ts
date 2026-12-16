@@ -14,6 +14,7 @@ import {
 import {
   SAIDA_PACIENTE_SCHEMA,
   aplicarTravasPaciente,
+  saidaPacienteSemEmojisAlegres,
   handoffPendente,
   iaPacienteHabilitada,
   montarContextoPaciente,
@@ -195,6 +196,8 @@ async function responder(params: ResponderPacienteParams): Promise<void> {
   const travada = aplicarTravasPaciente(saida);
   if (travada.motivo) console.warn("[paciente ia] trava aplicada", { conversaId, motivo: travada.motivo });
   saida = travada.saida;
+  // Acolhimento de luto/doença: nenhum emoji alegre, nem na frase de encaminhar.
+  saida = saidaPacienteSemEmojisAlegres(saida);
 
   // A equipe pode ter escrito durante a chamada da IA.
   const depois = await carregarConversa(conversaId);

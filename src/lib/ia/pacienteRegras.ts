@@ -1,4 +1,4 @@
-import { ESTADO_AGUARDANDO_HUMANO, TIPOS_SAIDA_AUTOMATICA, ehPromessaSemEntrega, truncar } from "@/lib/ia/leadRegras";
+import { ESTADO_AGUARDANDO_HUMANO, TIPOS_SAIDA_AUTOMATICA, ehPromessaSemEntrega, semEmojisAlegres, truncar } from "@/lib/ia/leadRegras";
 import { TIMEZONE } from "@/lib/timezone";
 import { formatarDataConfirmacaoDia, formatarHoraConfirmacaoDia } from "@/lib/whatsapp/confirmacaoDia";
 
@@ -7,6 +7,8 @@ import { formatarDataConfirmacaoDia, formatarHoraConfirmacaoDia } from "@/lib/wh
 // Sem Prisma nem rede, testadas em pacienteRegras.test.ts.
 
 export const FRASE_ENCAMINHAR = "Vou encaminhar para a equipe e já te retornamos 😊";
+// Mesma frase quando a resposta acolhe luto, doença ou outra situação triste.
+export const FRASE_ENCAMINHAR_SOBRIA = "Vou encaminhar para a equipe e já te retornamos 🙏";
 export const MAX_MENSAGENS_PACIENTE = 3;
 const MAX_CARACTERES_TEXTO = 4096;
 
@@ -145,7 +147,8 @@ export function montarContextoPaciente(d: DadosPaciente): string {
     "## Formato da resposta",
     "Responda só no formato estruturado pedido:",
     `- \`mensagens\`: até ${MAX_MENSAGENS_PACIENTE} textos, enviados nesta ordem. Lista vazia = não responder.`,
-    `- \`passarParaHumano\`: { resumo } quando encaminhar para a equipe (a mensagem "${FRASE_ENCAMINHAR}" deve estar em \`mensagens\`), senão null.`
+    `- \`passarParaHumano\`: { resumo } quando encaminhar para a equipe (a mensagem "${FRASE_ENCAMINHAR}" deve estar em \`mensagens\`), senão null.`,
+    `- \`acolhimentoTriste\`: true quando a primeira mensagem acolhe luto, doença ou outra situação triste (então nenhum emoji alegre na resposta, e a frase de encaminhar vira "${FRASE_ENCAMINHAR_SOBRIA}"), senão false.`
   );
   return linhas.join("\n");
 }
@@ -155,6 +158,9 @@ export function montarContextoPaciente(d: DadosPaciente): string {
 export interface SaidaPaciente {
   mensagens: string[];
   passarParaHumano: { resumo: string } | null;
+  // true quando a resposta acolhe luto, doença ou outra situação triste: a
+  // plataforma tira os emojis alegres de todas as mensagens (§10.27).
+  acolhimentoTriste?: boolean;
 }
 
 export const SAIDA_PACIENTE_SCHEMA = {
@@ -176,8 +182,13 @@ export const SAIDA_PACIENTE_SCHEMA = {
         { type: "null" },
       ],
     },
+    acolhimentoTriste: {
+      type: "boolean",
+      description:
+        "true quando a primeira mensagem acolhe luto, doença ou outra situação triste que a pessoa contou. Nesse caso, nenhum emoji alegre na resposta.",
+    },
   },
-  required: ["mensagens", "passarParaHumano"],
+  required: ["mensagens", "passarParaHumano", "acolhimentoTriste"],
   additionalProperties: false,
 } as const;
 
@@ -209,7 +220,17 @@ export function normalizarSaidaPaciente(bruto: unknown): SaidaPaciente | null {
     if (texto) mensagens.push(truncar(texto, MAX_CARACTERES_TEXTO));
     if (mensagens.length === MAX_MENSAGENS_PACIENTE) break;
   }
-  return { mensagens, passarParaHumano };
+  return { mensagens, passarParaHumano, acolhimentoTriste: obj.acolhimentoTriste === true };
+}
+
+// Acolhimento triste (§10.27): sem emoji alegre em nenhuma mensagem, inclusive
+// na frase de encaminhar (que troca o 😊 por 🙏). Aplicar depois das travas,
+// que podem inserir FRASE_ENCAMINHAR.
+export function saidaPacienteSemEmojisAlegres(saida: SaidaPaciente): SaidaPaciente {
+  if (!saida.acolhimentoTriste) return saida;
+  const fixas = { [FRASE_ENCAMINHAR]: FRASE_ENCAMINHAR_SOBRIA };
+  const mensagens = saida.mensagens.map((m) => semEmojisAlegres(m, fixas)).filter(Boolean);
+  return { ...saida, mensagens };
 }
 
 // ---------------------------------------------------------------- travas
@@ -232,7 +253,11 @@ function contemFraseEncaminhar(texto: string): boolean {
 // o motivo da correção (para log), ou motivo null se nada mudou.
 export function aplicarTravasPaciente(saida: SaidaPaciente): { saida: SaidaPaciente; motivo: string | null } {
   const bloqueado = (motivo: string) => ({
-    saida: { mensagens: [FRASE_ENCAMINHAR], passarParaHumano: { resumo: `${saida.passarParaHumano?.resumo ?? "Pedido do paciente"} (resposta da IA bloqueada: ${motivo})` } },
+    saida: {
+      mensagens: [FRASE_ENCAMINHAR],
+      passarParaHumano: { resumo: `${saida.passarParaHumano?.resumo ?? "Pedido do paciente"} (resposta da IA bloqueada: ${motivo})` },
+      acolhimentoTriste: saida.acolhimentoTriste,
+    },
     motivo,
   });
 
@@ -243,6 +268,7 @@ export function aplicarTravasPaciente(saida: SaidaPaciente): { saida: SaidaPacie
   if (!saida.passarParaHumano && ultima && !contemFraseEncaminhar(ultima) && ehPromessaSemEntrega(ultima)) {
     return {
       saida: {
+        ...saida,
         mensagens: [...saida.mensagens.slice(0, -1), FRASE_ENCAMINHAR],
         passarParaHumano: { resumo: `A IA não respondeu a mensagem do paciente (promessa sem entrega: "${ultima}"). Responder a pessoa.` },
       },
