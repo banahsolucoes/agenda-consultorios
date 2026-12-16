@@ -160,6 +160,7 @@ Execução real autorizada e concluída contra `pamela-rachid`: fase `vazios` gr
 ### 5.3 Empurrar (mover para frente)
 - Move apenas sessões com **início ≥ agora** (passadas nunca se movem — regra por **data**, não por status).
 - Parâmetro: **quantas semanas** (0 a 10).
+  - Pré-visualização (2026-12-16, só exibição): no modal aberto pela Agenda, ao lado do "+" aparece o intervalo segunda a sexta da semana de destino (segunda da semana mostrada na agenda + semanas × 7), atualizado a cada clique: "semana atual · 21/12 a 25/12" com 0, "28/12 a 01/01" com 1 ou mais, e o ano no fim quando a semana de destino é de outro ano ("04/01 a 08/01/2027").
 - Opcional: **mudar dia da semana e horário** (Sim/Não).
   - Sim → reposiciona no novo dia/horário e atualiza `diaPreferido`/`horarioFixo` do paciente.
   - Semanas=0 + Sim → só muda dia/horário, sem avançar semana.

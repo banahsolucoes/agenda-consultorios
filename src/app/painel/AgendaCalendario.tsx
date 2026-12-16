@@ -889,6 +889,7 @@ export default function AgendaCalendario({
           onFechar={() => setEmpurrarPacienteId(null)}
           onSucesso={() => carregarSessoes()}
           bloquearTrocaDiaHorario={empurrar2x}
+          segundaBase={componentesSP(segundaDaSemana(refData))}
         />
       )}
 

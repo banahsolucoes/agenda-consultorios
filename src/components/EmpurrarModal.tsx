@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { diaSemanaLabel } from "@/lib/labels";
 import { useForcarCadencia } from "@/components/ForcarCadenciaModal";
+import { textoSemanaDestino, type DataCalendario } from "@/lib/empurrarPreview";
 
 // Mesma ordem dos enums do Prisma (DiaSemana) — duplicado aqui como em
 // AgendaCalendario.tsx (mascararHorarioAgenda) porque são helpers de UI
@@ -37,6 +38,10 @@ interface EmpurrarModalProps {
   // Paciente com pacote 2x/semana: a API recusa trocar dia/horário (D4), então
   // a opção some daqui e fica só o empurrar em semanas.
   bloquearTrocaDiaHorario?: boolean;
+  // Segunda-feira (data de calendário em SP) da semana base, só para mostrar
+  // ao lado do "+" o intervalo da semana de destino. Sem ela, o texto não
+  // aparece. A agenda passa a segunda da semana que está mostrando.
+  segundaBase?: DataCalendario;
 }
 
 // Modal de empurrar sessões futuras em N semanas (+ opcionalmente trocar dia
@@ -53,6 +58,7 @@ export default function EmpurrarModal({
   onFechar,
   onSucesso,
   bloquearTrocaDiaHorario = false,
+  segundaBase,
 }: EmpurrarModalProps) {
   const { enviarComCadencia, modalForcarCadencia } = useForcarCadencia();
   const [semanas, setSemanas] = useState("1");
@@ -138,6 +144,9 @@ export default function EmpurrarModal({
               >
                 +
               </button>
+              {segundaBase && (
+                <span className="text-xs text-muted">{textoSemanaDestino(segundaBase, Number(semanas))}</span>
+              )}
             </div>
           </div>
 
