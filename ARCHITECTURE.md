@@ -872,6 +872,24 @@ Pelo número do consultório, **sempre pelo modelo de Utilidade `sessao_comecand
 
 **Testes**: `sessaoComecando.test.ts`, `sessaoComecandoEnvio.test.ts`, `api/cron/whatsapp-sessao-comecando/route.test.ts`.
 
+### 10.26 Aviso "gravação disponível" — gravação do Meet na pasta da paciente (2026-12-16)
+
+Um Apps Script na conta Google da Pâmela (fora deste repositório) move a gravação e a transcrição de cada sessão do Meet para a pasta da paciente no Drive e, logo depois, chama **`POST /api/gravacao-movida`** (header `x-cron-secret` = `CRON_SECRET`; o middleware deixa a rota passar sem sessão, como `/api/cron/*`). Corpo: `{ pastaId, nomeArquivo, dataHoraGravacao (ISO) }`. O sistema avisa a paciente pelo número do consultório.
+
+**Vínculo pela sessão, nunca pelo nome** (há pacientes duplicadas): `pastaId` → paciente(s) da clínica do consultório cujo `pastaDriveUrl` tem exatamente esse id (`extrairPastaIdDrive`: formatos `/drive/folders/<id>` e `open?id=<id>`) → sessões delas, não arquivadas e não CANCELADA, com início na janela (`janelaGravacao`): se o nome do arquivo tiver o início da gravação (`horarioNoNomeArquivo`; no Drive "/" e ":" viram espaço: "Amanda Ribeiro (5 12) ✅ - 2026 12 15 11 49 GMT-03 00 - Recording"), entre esse horário − 90 min e + 30 min; senão entre `dataHoraGravacao` − 3h e + 30 min → conferência pelo nome do arquivo (`nomeArquivoConfereComSessao`: primeiro nome como palavra inteira, sem acento/caixa; se o arquivo tiver "(N/T)" ou "(N T)", tem de ser o `numeroSessao/totalPacote` da sessão; os finais do título " ✅", " — Realizada" etc. não importam). Exatamente uma sessão → envia. Nenhuma paciente com a pasta, nenhuma sessão, nome que não confere ou mais de uma → não envia, log `WHATSAPP_AVISO_GRAVACAO_NAO_ENCONTRADA` e aviso à equipe (`enviarAvisoEquipe`, §10.20) com o nome do arquivo — no máximo um aviso a cada 6h por pasta (gravação e transcrição cairiam no mesmo problema; o log é sempre gravado).
+
+**Modelo** `aviso_gravacao_disponivel` (Utilidade, pt_BR), sempre (a conversa costuma estar fechada), a qualquer hora: corpo "Olá, {{1}}! 😊 / A gravação da sua sessão {{2}}, do dia {{3}}, já está disponível na sua pasta. / É só tocar no botão abaixo para acessar. / Qualquer dúvida, é só chamar por aqui." + botão URL dinâmica "Acessar minha pasta" → `https://drive.google.com/drive/folders/{{1}}` (= `pastaId`). {{1}} primeiro nome; {{2}} igual ao card da agenda (`rotuloSessaoGravada`): "7/12" (`numeroSessao/totalPacote` gravados na sessão), ou "de {tipo}" para atendimento único ou sessão sem pacote; {{3}} dia/mês no fuso de SP. Envio: `enviarTemplateCorpoBotaoUrl`.
+
+**Uma mensagem por sessão**: `Agendamento.avisoGravacaoEnviadoEm`, com reserva atômica (`updateMany` com o campo `null`) antes de enviar; preenchido → responde 200 `ja_enviado` (é o caso das "Anotações do Gemini", que chegam com o mesmo título da gravação). Recusa da Meta desfaz a reserva, grava `WHATSAPP_AVISO_GRAVACAO_NAO_ENVIADO`, avisa a equipe e responde 502 (o próximo arquivo da mesma sessão tenta de novo). O campo **não** zera quando o início muda (a gravação é de sessão que já aconteceu). Migração `20261216120000_aviso_gravacao`.
+
+**Travas**: `WHATSAPP_AVISO_GRAVACAO_ATIVO` (só `"true"` liga) e `WHATSAPP_AVISO_GRAVACAO_SOMENTE_TESTE` (só `"false"` libera; padrão = só `WHATSAPP_LEAD_TESTE_NUMEROS`). Desligado ou fora da lista de teste: não envia nem marca a sessão; grava `WHATSAPP_AVISO_GRAVACAO_SIMULADO` com o texto que teria saído (uma vez por sessão). Telefone inválido ou sessão sem número de pacote nem tipo: `WHATSAPP_AVISO_GRAVACAO_NAO_ENVIADO` + aviso à equipe. Enviado: `WHATSAPP_AVISO_GRAVACAO_ENVIADO`.
+
+**Respostas**: 401 sem segredo; 400 corpo inválido; 200 `{ ok, situacao: enviado | ja_enviado | simulado | nao_encontrada | nao_enviado, agendamentoId?, motivo? }`; 502 `falha_envio`; 500 erro inesperado.
+
+**Histórico e regra das 24h**: gravado como `MensagemWhatsapp` saída `tipo "aviso_gravacao"` na conversa LEAD da paciente no canal do consultório (`gravarSaidaNaConversaDoPaciente`). Está em `TIPOS_SAIDA_AUTOMATICA`: não conta como "equipe escreveu" e não cala a IA (como o aviso de 30 min e a confirmação do dia).
+
+**Código**: `src/lib/whatsapp/avisoGravacao.ts` (regras puras), `avisoGravacaoEnvio.ts` (banco + envio), `src/app/api/gravacao-movida/route.ts`. **Testes**: `avisoGravacao.test.ts`, `avisoGravacaoEnvio.test.ts`, `api/gravacao-movida/route.test.ts`.
+
 ## 11. Módulo Mentoria
 
 ### 10.1 Visão geral

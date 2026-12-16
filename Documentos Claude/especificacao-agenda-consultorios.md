@@ -622,6 +622,20 @@ Detalhe técnico em `ARCHITECTURE.md` §10.23.
 
 ---
 
+### 11.17 Aviso "gravação disponível" pelo WhatsApp do consultório (2026-12-16)
+
+Quando a gravação (ou a transcrição) da sessão do Meet é movida para a pasta da paciente no Drive, a paciente recebe pelo **número do consultório**: "Olá, {primeiro nome}! 😊 A gravação da sua sessão 7/12, do dia 15/12, já está disponível na sua pasta. É só tocar no botão abaixo para acessar. Qualquer dúvida, é só chamar por aqui." + botão **"Acessar minha pasta"**, que abre a pasta dela no Drive. Em sessão avulsa o número vira o tipo ("sua sessão de Avaliação").
+
+- **Quem dispara**: o Apps Script da conta Google da Pâmela, logo depois de mover o arquivo, chama o sistema com o id da pasta, o nome do arquivo e a data/hora da gravação.
+- **Como acha a sessão**: pela pasta (paciente com aquela pasta cadastrada) e pelo horário (o início da gravação escrito no nome do arquivo; se não der para ler, a data/hora mandada pelo Apps Script), conferindo o nome e o número do arquivo. Nunca só pelo nome. Se não achar ou houver mais de uma possível, não envia, registra no log e avisa a equipe com o nome do arquivo.
+- **Uma mensagem por sessão**, mesmo chegando gravação e transcrição separadas.
+- **Sempre pelo modelo da Meta** `aviso_gravacao_disponivel`, a qualquer hora.
+- **Não cala a IA**: é aviso automático, como os lembretes.
+- **Travas**: `WHATSAPP_AVISO_GRAVACAO_ATIVO` (desligada se ausente: só registra no log o que teria enviado) e `WHATSAPP_AVISO_GRAVACAO_SOMENTE_TESTE` (ligada se ausente: só os números de teste recebem).
+- **Requisito de cadastro**: a paciente precisa ter o link da pasta do Drive no cadastro; sem ele, a equipe é avisada a cada gravação.
+
+Detalhe técnico em `ARCHITECTURE.md` §10.26.
+
 ## 12. Módulo Mentoria
 
 ### 12.1 Visão geral

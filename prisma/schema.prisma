@@ -364,6 +364,10 @@ model Agendamento {
   // (§10.25): marcado no envio (idempotência); zera quando o início muda
   // (camposAoMudarInicio).
   sessaoComecandoEnviadoEm  DateTime?
+  // Aviso "gravação disponível" (§10.26): marcado no envio, um por sessão
+  // (gravação e transcrição chegam separadas). Nunca zera: a gravação é de
+  // uma sessão que já aconteceu.
+  avisoGravacaoEnviadoEm    DateTime?
   criadoEm                  DateTime                  @default(now())
   updatedAt                 DateTime                  @default(now()) @updatedAt
 

@@ -24,6 +24,9 @@ export async function updateSession(request: NextRequest) {
   // nunca carrega cookie de sessão Supabase — achado ao expor
   // /api/cron/sincronizacao pra um chamador externo (ver ARCHITECTURE.md §9).
   const ehRotaCron = path.startsWith("/api/cron/");
+  // Aviso de gravação (§10.26): chamado pelo Apps Script do Google, sem
+  // cookie; a rota confere o x-cron-secret, como as de cron.
+  const ehRotaGravacaoMovida = path === "/api/gravacao-movida";
   const ip = obterIp(request);
 
   // /api/auth (login/signup) é o alvo mais óbvio de força bruta, por isso
@@ -70,7 +73,7 @@ export async function updateSession(request: NextRequest) {
   const { data: { user } } = await supabase.auth.getUser();
 
   // rotas de API protegidas exigem login (exceto /api/auth e /api/f/*)
-  const rotaProtegida = path.startsWith("/api/") && !ehRotaAuth && !ehRotaFormularioPublico && !ehRotaCron;
+  const rotaProtegida = path.startsWith("/api/") && !ehRotaAuth && !ehRotaFormularioPublico && !ehRotaCron && !ehRotaGravacaoMovida;
 
   if (rotaProtegida && !user) {
     return NextResponse.json({ erro: "não autenticado" }, { status: 401 });
