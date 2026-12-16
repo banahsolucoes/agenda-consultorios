@@ -436,6 +436,7 @@ describe("promessa sem entrega (\"já te passo\" e nada mais)", () => {
       "Vou verificar e te falo",
       "Vamos confirmar isso aqui e já te retornamos 😊",
       "Estamos verificando isso aqui",
+      "Vamos verificar aqui e já te retornamos 😊",
       "Só um momento 😊",
     ]) {
       expect(ehPromessaSemEntrega(t), t).toBe(true);
@@ -567,5 +568,18 @@ describe("acolhimento triste: sem emoji alegre (lead)", () => {
     const saida = { ...base, acolhimentoTriste: false, mensagens: [{ texto: "Que bom! 😊", botoes: [] }] };
     expect(saidaLeadSemEmojisAlegres(saida)).toBe(saida);
     expect(semEmojisAlegres("Oi 😊 tudo bem?")).toBe("Oi tudo bem?");
+  });
+});
+
+describe("frase de retorno (lead e paciente)", () => {
+  it("é \"Vamos verificar aqui e já te retornamos\", no plural e sem citar a equipe", () => {
+    expect(MENSAGEM_PASSAGEM_HUMANO).toBe("Vamos verificar aqui e já te retornamos 😊");
+    expect(MENSAGEM_PASSAGEM_HUMANO_SOBRIA).toBe("Vamos verificar aqui e já te retornamos 🙏");
+  });
+
+  it("o prompt do lead usa a frase nova e não tem as antigas", () => {
+    const p = readFileSync(path.join(process.cwd(), "src/lib/whatsapp/prompts/lead-consultorio.md"), "utf-8");
+    expect(p).toContain('"Vamos verificar aqui e já te retornamos 😊"');
+    expect(p).not.toMatch(/Estamos verificando isso aqui|Vou encaminhar|encaminhar para a equipe/i);
   });
 });

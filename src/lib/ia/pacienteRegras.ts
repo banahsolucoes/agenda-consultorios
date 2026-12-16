@@ -1,4 +1,12 @@
-import { ESTADO_AGUARDANDO_HUMANO, TIPOS_SAIDA_AUTOMATICA, ehPromessaSemEntrega, semEmojisAlegres, truncar } from "@/lib/ia/leadRegras";
+import {
+  ESTADO_AGUARDANDO_HUMANO,
+  MENSAGEM_PASSAGEM_HUMANO,
+  MENSAGEM_PASSAGEM_HUMANO_SOBRIA,
+  TIPOS_SAIDA_AUTOMATICA,
+  ehPromessaSemEntrega,
+  semEmojisAlegres,
+  truncar,
+} from "@/lib/ia/leadRegras";
 import { TIMEZONE } from "@/lib/timezone";
 import { formatarDataConfirmacaoDia, formatarHoraConfirmacaoDia } from "@/lib/whatsapp/confirmacaoDia";
 
@@ -6,9 +14,11 @@ import { formatarDataConfirmacaoDia, formatarHoraConfirmacaoDia } from "@/lib/wh
 // o modo, quando a IA fica calada, bloco de dados, saída do modelo e travas.
 // Sem Prisma nem rede, testadas em pacienteRegras.test.ts.
 
-export const FRASE_ENCAMINHAR = "Vou encaminhar para a equipe e já te retornamos 😊";
+// Frase de retorno quando a conversa passa para a equipe: a mesma do lead
+// ("Vamos verificar aqui e já te retornamos 😊"), no plural e sem citar a equipe.
+export const FRASE_ENCAMINHAR = MENSAGEM_PASSAGEM_HUMANO;
 // Mesma frase quando a resposta acolhe luto, doença ou outra situação triste.
-export const FRASE_ENCAMINHAR_SOBRIA = "Vou encaminhar para a equipe e já te retornamos 🙏";
+export const FRASE_ENCAMINHAR_SOBRIA = MENSAGEM_PASSAGEM_HUMANO_SOBRIA;
 export const MAX_MENSAGENS_PACIENTE = 3;
 const MAX_CARACTERES_TEXTO = 4096;
 
@@ -147,8 +157,8 @@ export function montarContextoPaciente(d: DadosPaciente): string {
     "## Formato da resposta",
     "Responda só no formato estruturado pedido:",
     `- \`mensagens\`: até ${MAX_MENSAGENS_PACIENTE} textos, enviados nesta ordem. Lista vazia = não responder.`,
-    `- \`passarParaHumano\`: { resumo } quando encaminhar para a equipe (a mensagem "${FRASE_ENCAMINHAR}" deve estar em \`mensagens\`), senão null.`,
-    `- \`acolhimentoTriste\`: true quando a primeira mensagem acolhe luto, doença ou outra situação triste (então nenhum emoji alegre na resposta, e a frase de encaminhar vira "${FRASE_ENCAMINHAR_SOBRIA}"), senão false.`
+    `- \`passarParaHumano\`: { resumo } quando passar a conversa para a equipe (a mensagem "${FRASE_ENCAMINHAR}" deve estar em \`mensagens\`), senão null.`,
+    `- \`acolhimentoTriste\`: true quando a primeira mensagem acolhe luto, doença ou outra situação triste (então nenhum emoji alegre na resposta, e a frase de retorno vira "${FRASE_ENCAMINHAR_SOBRIA}"), senão false.`
   );
   return linhas.join("\n");
 }
@@ -185,7 +195,7 @@ export const SAIDA_PACIENTE_SCHEMA = {
     acolhimentoTriste: {
       type: "boolean",
       description:
-        "true quando a primeira mensagem acolhe luto, doença ou outra situação triste que a pessoa contou. Nesse caso, nenhum emoji alegre na resposta.",
+        "true quando a primeira mensagem acolhe luto (morte de alguém, mesmo que antiga), doença ou outra situação triste que a pessoa contou. Nesse caso, nenhum emoji alegre na resposta.",
     },
   },
   required: ["mensagens", "passarParaHumano", "acolhimentoTriste"],
@@ -246,12 +256,21 @@ function semAcento(texto: string): string {
 }
 
 function contemFraseEncaminhar(texto: string): boolean {
-  return semAcento(texto).includes(semAcento("Vou encaminhar para a equipe"));
+  return semAcento(texto).includes(semAcento("Vamos verificar aqui e já te retornamos"));
 }
+
+// "Vou encaminhar para a equipe" (frase antiga) ou qualquer variação que cite
+// a equipe para a paciente vira a frase de retorno.
+const PADRAO_ENCAMINHAR_EQUIPE = /\bencaminh\w*\b.*\bequipe\b/i;
 
 // Travas aplicadas depois do modelo, antes de enviar. Devolve a saída final e
 // o motivo da correção (para log), ou motivo null se nada mudou.
 export function aplicarTravasPaciente(saida: SaidaPaciente): { saida: SaidaPaciente; motivo: string | null } {
+  if (saida.mensagens.some((m) => PADRAO_ENCAMINHAR_EQUIPE.test(m))) {
+    const mensagens = saida.mensagens.map((m) => (PADRAO_ENCAMINHAR_EQUIPE.test(m) ? FRASE_ENCAMINHAR : m));
+    const corrigida = aplicarTravasPaciente({ ...saida, mensagens });
+    return { saida: corrigida.saida, motivo: corrigida.motivo ?? "citou encaminhar para a equipe" };
+  }
   const bloqueado = (motivo: string) => ({
     saida: {
       mensagens: [FRASE_ENCAMINHAR],
@@ -287,7 +306,7 @@ export function aplicarTravasPaciente(saida: SaidaPaciente): { saida: SaidaPacie
   }
   if (!saida.passarParaHumano && temFrase) {
     return {
-      saida: { ...saida, passarParaHumano: { resumo: "A IA disse que ia encaminhar para a equipe. Responder a pessoa." } },
+      saida: { ...saida, passarParaHumano: { resumo: "A IA disse que ia verificar e retornar. Responder a pessoa." } },
       motivo: "frase de encaminhamento sem a passagem",
     };
   }

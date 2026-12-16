@@ -303,7 +303,7 @@ describe("acolhimento triste: sem emoji alegre (paciente)", () => {
       acolhimentoTriste: true,
     };
     expect(saidaPacienteSemEmojisAlegres(saida).mensagens).toEqual(["Bia, sinto muito que fase difícil 🙏", FRASE_ENCAMINHAR_SOBRIA]);
-    expect(FRASE_ENCAMINHAR_SOBRIA).toBe("Vou encaminhar para a equipe e já te retornamos 🙏");
+    expect(FRASE_ENCAMINHAR_SOBRIA).toBe("Vamos verificar aqui e já te retornamos 🙏");
   });
 
   it("sem acolhimento triste, nada muda", () => {
@@ -319,4 +319,53 @@ describe("acolhimento triste: sem emoji alegre (paciente)", () => {
     const bloqueada = aplicarTravasPaciente({ mensagens: ["Custa R$ 400"], passarParaHumano: null, acolhimentoTriste: true });
     expect(saidaPacienteSemEmojisAlegres(bloqueada.saida).mensagens).toEqual([FRASE_ENCAMINHAR_SOBRIA]);
   });
+});
+
+describe("frase de retorno do paciente", () => {
+  it("é a mesma do lead: \"Vamos verificar aqui e já te retornamos\" (😊, ou 🙏 no acolhimento triste)", () => {
+    expect(FRASE_ENCAMINHAR).toBe("Vamos verificar aqui e já te retornamos 😊");
+    expect(FRASE_ENCAMINHAR_SOBRIA).toBe("Vamos verificar aqui e já te retornamos 🙏");
+  });
+
+  it("o prompt do paciente usa a frase nova, no plural, e não manda dizer \"vou encaminhar\"", () => {
+    const p = lerPrompt("paciente-consultorio.md");
+    expect(p).toContain('envie exatamente "Vamos verificar aqui e já te retornamos 😊"');
+    expect(p).toContain('"Vamos verificar aqui e já te retornamos 🙏"');
+    expect(p).toContain('Nunca diga "vou encaminhar" nem cite a equipe.');
+    expect(p).not.toMatch(/"Vou encaminhar|Estamos verificando isso aqui/);
+  });
+
+  it("trava: mensagem que cita encaminhar para a equipe vira a frase de retorno, com passagem", () => {
+    const r = aplicarTravasPaciente({ mensagens: ["Bia, tudo bem?", "Vou encaminhar para a equipe e já te retornamos 😊"], passarParaHumano: null });
+    expect(r.saida.mensagens).toEqual(["Bia, tudo bem?", FRASE_ENCAMINHAR]);
+    expect(r.saida.passarParaHumano).not.toBeNull();
+    expect(r.motivo).toBe("frase de encaminhamento sem a passagem");
+
+    const comPassagem = aplicarTravasPaciente({ mensagens: ["Vou encaminhar pra nossa equipe, tá?"], passarParaHumano: { resumo: "x" } });
+    expect(comPassagem.saida.mensagens).toEqual([FRASE_ENCAMINHAR]);
+    expect(comPassagem.motivo).toBe("citou encaminhar para a equipe");
+  });
+
+  it("a frase nova dita pela IA conta como a frase de encaminhar (não duplica)", () => {
+    const r = aplicarTravasPaciente({ mensagens: [FRASE_ENCAMINHAR], passarParaHumano: { resumo: "x" } });
+    expect(r.motivo).toBeNull();
+    expect(r.saida.mensagens).toEqual([FRASE_ENCAMINHAR]);
+  });
+});
+
+describe("prompts: quem é a Daiane (lead e paciente)", () => {
+  for (const arquivo of ["lead-consultorio.md", "paciente-consultorio.md"]) {
+    it(`${arquivo}: resposta a "é robô?", feminino e nada inventado sobre a Dra.`, () => {
+      const p = lerPrompt(arquivo);
+      expect(p).toContain(
+        '"Sou a Daiane, o atendimento automático do consultório da Dra. Pâmela 😊 Se preferir falar com uma pessoa, é só me dizer."'
+      );
+      expect(p).toContain('nunca use "assistente digital". Fora dessa pergunta, não toque no assunto.');
+      expect(p).not.toMatch(/"Sou a assistente digital/);
+      expect(p).toContain('Você é mulher: fale sempre no feminino sobre você ("obrigada", "ocupada", "encantada"), nunca no masculino.');
+      expect(p).toContain("Afirmar sobre a Dra. Pâmela qualquer coisa que não esteja escrita nestas instruções");
+      expect(p).toContain('"ela já acompanhou muitos cantores"');
+      expect(p).not.toContain("Vamos confirmar isso aqui");
+    });
+  }
 });

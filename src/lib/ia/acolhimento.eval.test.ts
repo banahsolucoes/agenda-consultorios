@@ -158,7 +158,7 @@ describe.skipIf(!ativo)("acolhimento (IA de verdade)", () => {
     expect(primeira).toContain(NOME);
     expect(primeira).toMatch(ACOLHIMENTO);
     expect(primeira).not.toMatch(ELOGIO_DRA);
-    expect(primeira).not.toMatch(/vou encaminhar/i);
+    expect(primeira).not.toMatch(/vamos verificar|vou encaminhar|equipe/i);
     expect(saida.mensagens).toContain(FRASE_ENCAMINHAR_SOBRIA);
     expect(saida.passarParaHumano).not.toBeNull();
     semAberturaFixa(saida.mensagens);

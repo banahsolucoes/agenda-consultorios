@@ -88,7 +88,7 @@ export const SAIDA_LEAD_SCHEMA = {
     acolhimentoTriste: {
       type: "boolean",
       description:
-        "true quando a primeira mensagem acolhe luto, doença ou outra situação triste que a pessoa contou. Nesse caso, nenhum emoji alegre na resposta.",
+        "true quando a primeira mensagem acolhe luto (morte de alguém, mesmo que antiga), doença ou outra situação triste que a pessoa contou. Nesse caso, nenhum emoji alegre na resposta.",
     },
   },
   required: ["mensagens", "passarParaHumano", "encerrar", "acolhimentoTriste"],
@@ -179,7 +179,7 @@ export function normalizarSaidaLead(bruto: unknown): SaidaLead | null {
 export const EMOJIS_ALEGRES =
   /(?:😊|😄|😃|😀|😁|😆|😂|🤣|🙂|☺|😉|😍|🥰|😘|🤩|🥳|😎|🤗|🎉|🎊|🎁|🎄|🎅|✨|🌟|⭐|🙌|👏|❤|♥|🧡|💛|💚|💙|💜|💖|💕|💗|💓|💞|😻)\uFE0F?/gu;
 
-export const MENSAGEM_PASSAGEM_HUMANO_SOBRIA = "Estamos verificando isso aqui e já te retornamos 🙏";
+export const MENSAGEM_PASSAGEM_HUMANO_SOBRIA = "Vamos verificar aqui e já te retornamos 🙏";
 
 // Tira os emojis alegres e arruma os espaços que sobram. As frases fixas de
 // retorno trocam o 😊 por 🙏.
@@ -220,7 +220,9 @@ export function saidaLeadSemEmojisAlegres(saida: SaidaLead): SaidaLead {
 // troca a última mensagem pelo aviso de retorno e passa para humano (o que
 // notifica WHATSAPP_TELEFONE_NOTIFICACAO_HUMANO).
 
-export const MENSAGEM_PASSAGEM_HUMANO = "Estamos verificando isso aqui e já te retornamos 😊";
+// Frase única de retorno, para lead e paciente (pacienteRegras.FRASE_ENCAMINHAR):
+// sempre no plural ("nós") e sem citar a equipe.
+export const MENSAGEM_PASSAGEM_HUMANO = "Vamos verificar aqui e já te retornamos 😊";
 
 // Sem acento e em minúsculas, para comparar com os padrões abaixo.
 function semAcento(texto: string): string {
