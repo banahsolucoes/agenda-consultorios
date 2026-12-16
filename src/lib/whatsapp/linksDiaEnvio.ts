@@ -7,9 +7,9 @@ import { PHONE_NUMBER_ID_CONSULTORIO } from "@/lib/whatsapp/lembrete30min";
 import { TIPO_MENSAGEM_LINK_MEET_DIA, formatarHoraConfirmacaoDia } from "@/lib/whatsapp/confirmacaoDia";
 import { limitesDoDiaSP } from "@/lib/whatsapp/confirmacaoDiaEnvio";
 import {
-  TEMPLATE_LINK_SESSAO_DIA,
   conversaJanelaAberta,
   modeloLinkSessaoDiaAtivo,
+  modeloLinkSessaoDiaV2Ativo,
   motivoPularLinksDia,
   planejarEnvioLinksDia,
   type PlanoLinksDia,
@@ -67,7 +67,7 @@ function nomeDaSessao(s: SessaoDoDia): string {
 // Seleção + via de envio de uma sessão. Sem motivo → plano livre/modelo.
 function avaliar(
   s: SessaoDoDia,
-  ctx: { agora: Date; modeloAtivo: boolean; templateMeet: string; conversas: ConversaAberta[] }
+  ctx: { agora: Date; modeloAtivo: boolean; modeloV2Ativo?: boolean; templateMeet: string; conversas: ConversaAberta[] }
 ): { plano: PlanoLinksDia; conversa: ConversaAberta | null } {
   const motivo = motivoPularLinksDia(
     {
@@ -83,6 +83,7 @@ function avaliar(
     janelaAbertaAte: conversa?.janelaAbertaAte ?? null,
     agora: ctx.agora,
     modeloAtivo: ctx.modeloAtivo,
+    modeloV2Ativo: ctx.modeloV2Ativo,
     templateMeet: ctx.templateMeet,
     dados: {
       nomePaciente: s.paciente.nome,
@@ -156,11 +157,12 @@ export async function previaLinksDia(
   env: Env = process.env
 ): Promise<PreviaLinksDia> {
   const modeloAtivo = modeloLinkSessaoDiaAtivo(env);
+  const modeloV2Ativo = modeloLinkSessaoDiaV2Ativo(env);
   const previa: PreviaLinksDia = { data: dataISO, modeloAtivo, enviar: [], pulados: [] };
   const ctx = await carregarContexto(clinicaId, dataISO, agora);
   if (!ctx.limites) return { ...previa, erro: ctx.erro };
   for (const s of await carregarDoDia(clinicaId, ctx.limites)) {
-    const { plano } = avaliar(s, { agora, modeloAtivo, templateMeet: ctx.templateMeet, conversas: ctx.conversas });
+    const { plano } = avaliar(s, { agora, modeloAtivo, modeloV2Ativo, templateMeet: ctx.templateMeet, conversas: ctx.conversas });
     if (plano.via === "pular") previa.pulados.push({ ...linha(s), motivo: plano.motivo });
     else previa.enviar.push({ ...linha(s), via: plano.via });
   }
@@ -185,6 +187,7 @@ export async function enviarLinksDia(
 ): Promise<ResumoLinksDia> {
   const resumo: ResumoLinksDia = { enviados: [], falhas: [], pulados: [] };
   const modeloAtivo = modeloLinkSessaoDiaAtivo(env);
+  const modeloV2Ativo = modeloLinkSessaoDiaV2Ativo(env);
   const ctx = await carregarContexto(clinicaId, dataISO, agora);
   if (ctx.erro || !ctx.limites || !ctx.canal) return { ...resumo, erro: ctx.erro ?? "erro de configuração" };
   const registro = ctx.canal;
@@ -192,7 +195,7 @@ export async function enviarLinksDia(
 
   for (const s of await carregarDoDia(clinicaId, ctx.limites)) {
     const nome = nomeDaSessao(s);
-    const { plano, conversa } = avaliar(s, { agora, modeloAtivo, templateMeet: ctx.templateMeet, conversas: ctx.conversas });
+    const { plano, conversa } = avaliar(s, { agora, modeloAtivo, modeloV2Ativo, templateMeet: ctx.templateMeet, conversas: ctx.conversas });
     if (plano.via === "pular") {
       resumo.pulados.push({ agendamentoId: s.id, nome, motivo: plano.motivo });
       continue;
@@ -225,7 +228,7 @@ export async function enviarLinksDia(
       const resultado =
         plano.via === "livre"
           ? await enviarMensagemLivre(telefoneE164, plano.texto, canal)
-          : await enviarTemplateCorpoBotaoUrl(telefoneE164, TEMPLATE_LINK_SESSAO_DIA, plano.parametros, plano.sufixoBotaoUrl, canal);
+          : await enviarTemplateCorpoBotaoUrl(telefoneE164, plano.template, plano.parametros, plano.sufixoBotaoUrl, canal);
       if (!resultado.sucesso) {
         resumo.falhas.push({ agendamentoId: s.id, nome, erro: resultado.erro ?? "falha no envio" });
         continue; // o finally desfaz a reserva

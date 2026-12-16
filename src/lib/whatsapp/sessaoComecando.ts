@@ -10,8 +10,21 @@ import { codigoReuniaoMeet, modalidadeSessao } from "@/lib/whatsapp/lembrete30mi
 // botão aparecer sempre. {{1}} do corpo = primeiro nome; {{1}} do botão URL
 // "Entrar na sessão" (https://meet.google.com/{{1}}) = código da reunião.
 export const TEMPLATE_SESSAO_COMECANDO = "sessao_comecando";
+// Cabeçalho, corpo e botão iguais aos aprovados na Meta (o histórico grava o
+// que a paciente vê).
+export const CABECALHO_SESSAO_COMECANDO = "Sessão da Fono Pâmela Rachid";
+export const BOTAO_SESSAO_COMECANDO = "Acessar a Sessão";
 export const TEXTO_MODELO_SESSAO_COMECANDO =
-  "Olá, {{1}}! Sua sessão já vai começar. Clique abaixo e aguarde a liberação para entrar na sala.";
+  "Olá, {{1}}! ✨ Sua sessão com a Dra. Pâmela já vai começar. Clique abaixo e aguarde a liberação para entrar na sala. Até já! 💜";
+// _v2: mesmo cabeçalho e botão; sem "Clique abaixo" e com a linha do botão no
+// fim. Só com WHATSAPP_SESSAO_COMECANDO_V2_ATIVO = "true" (ausente = atual).
+export const TEMPLATE_SESSAO_COMECANDO_V2 = "sessao_comecando_v2";
+export const TEXTO_MODELO_SESSAO_COMECANDO_V2 =
+  "Olá, {{1}}! ✨ Sua sessão com a Dra. Pâmela já vai começar. Aguarde a liberação para entrar na sala. Até já! 💜\n\n👇 Toque no botão abaixo para acessar.";
+
+export function modeloSessaoComecandoV2Ativo(env: Record<string, string | undefined>): boolean {
+  return env.WHATSAPP_SESSAO_COMECANDO_V2_ATIVO === "true";
+}
 
 // MensagemWhatsapp.tipo do aviso: saída automática (TIPOS_SAIDA_AUTOMATICA),
 // nunca conta como "equipe escreveu" nem cala a IA.
@@ -98,13 +111,14 @@ export interface PlanoSessaoComecando {
 }
 
 // Sempre o modelo (nunca texto livre). Só chamar com motivoPular... === null.
-export function planejarSessaoComecando(primeiroNome: string, linkMeet: string): PlanoSessaoComecando {
+export function planejarSessaoComecando(primeiroNome: string, linkMeet: string, v2 = false): PlanoSessaoComecando {
   const codigo = codigoReuniaoMeet(linkMeet);
   if (!codigo) throw new Error("link do Meet fora do padrão");
+  const corpo = (v2 ? TEXTO_MODELO_SESSAO_COMECANDO_V2 : TEXTO_MODELO_SESSAO_COMECANDO).replace("{{1}}", primeiroNome);
   return {
-    nomeTemplate: TEMPLATE_SESSAO_COMECANDO,
+    nomeTemplate: v2 ? TEMPLATE_SESSAO_COMECANDO_V2 : TEMPLATE_SESSAO_COMECANDO,
     parametros: [primeiroNome],
     sufixoBotaoUrl: codigo,
-    texto: `${TEXTO_MODELO_SESSAO_COMECANDO.replace("{{1}}", primeiroNome)}\n[botão Entrar na sessão: ${linkMeet.trim()}]`,
+    texto: `*${CABECALHO_SESSAO_COMECANDO}*\n${corpo}\n[botão ${BOTAO_SESSAO_COMECANDO}: ${linkMeet.trim()}]`,
   };
 }

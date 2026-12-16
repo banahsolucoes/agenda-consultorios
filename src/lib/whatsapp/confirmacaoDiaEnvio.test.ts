@@ -668,3 +668,43 @@ describe("resposta à confirmação individual (mensagem interativa do cartão)"
     expect(prisma.agendamento.updateMany.mock.calls[0][0].data).toMatchObject({ confirmada: true });
   });
 });
+
+describe("enviarConfirmacaoDia: modelo v2 com prazo calculado", () => {
+  beforeEach(() => {
+    prisma.agendamento.findMany.mockResolvedValue([agDoDia("a")]);
+  });
+
+  it("flag ligada: confirmacao_sessao_dia_v2 com {{4}} = prazo do momento do envio", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2099-11-26T21:28:00Z")); // 26/11, 18h28 em SP → amanhã às 17h
+    try {
+      await enviarConfirmacaoDia("cli1", "2099-11-27", { ...LIGADA, WHATSAPP_CONFIRMACAO_DIA_V2_ATIVO: "true" });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(envio.enviarTemplateCorpo).toHaveBeenCalledWith(
+      "5511987654321",
+      "confirmacao_sessao_dia_v2",
+      ["Ana", "27/11 (sexta-feira)", "14h30", "amanhã (27/11), às 12h30"], // sessão 14h30 < 17h → 2h antes
+      expect.anything(),
+      ["CONFDIA:SIM:a", "CONFDIA:NAO:a"]
+    );
+    expect(prisma.mensagemWhatsapp.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        tipo: "confirmacao_sessao_dia",
+        texto: expect.stringContaining("caso não haja confirmação até *amanhã (27/11), às 12h30*"),
+      }),
+    });
+  });
+
+  it("flag desligada (padrão): modelo antigo, {{4}} = 17h", async () => {
+    await enviarConfirmacaoDia("cli1", "2099-11-27", LIGADA);
+    expect(envio.enviarTemplateCorpo).toHaveBeenCalledWith(
+      "5511987654321",
+      "confirmacao_sessao_dia",
+      ["Ana", "27/11 (sexta-feira)", "14h30", "17h"],
+      expect.anything(),
+      ["CONFDIA:SIM:a", "CONFDIA:NAO:a"]
+    );
+  });
+});

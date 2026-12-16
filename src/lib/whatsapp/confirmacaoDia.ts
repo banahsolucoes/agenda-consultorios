@@ -1,4 +1,4 @@
-import { TIMEZONE, componentesSP } from "@/lib/timezone";
+import { TIMEZONE, componentesSP, criarDataSP } from "@/lib/timezone";
 import { normalizarTelefoneE164 } from "@/lib/whatsapp/telefone";
 
 // Confirmação do dia pelo número do consultório (ARCHITECTURE.md §10.18).
@@ -6,6 +6,11 @@ import { normalizarTelefoneE164 } from "@/lib/whatsapp/telefone";
 // confirmacaoDia.test.ts. Banco + envio ficam em confirmacaoDiaEnvio.ts.
 
 export const TEMPLATE_CONFIRMACAO_DIA = "confirmacao_sessao_dia";
+// Versão com o prazo inteiro numa variável ({{4}} = "hoje, às 17h" /
+// "amanhã (17/12), às 17h") e a linha dos botões. Só com
+// WHATSAPP_CONFIRMACAO_DIA_V2_ATIVO = "true" (ausente = modelo antigo, até a
+// Meta aprovar). Mesmos botões, na mesma ordem (o payload depende do índice).
+export const TEMPLATE_CONFIRMACAO_DIA_V2 = "confirmacao_sessao_dia_v2";
 
 // MensagemWhatsapp.tipo das mensagens automáticas deste fluxo. Nenhuma conta
 // como "humano recente" para as travas do canal LEAD (§10.15).
@@ -42,6 +47,10 @@ export function confirmacaoDiaAtiva(env: Record<string, string | undefined>): bo
   return env.WHATSAPP_CONFIRMACAO_DIA_ATIVA === "true";
 }
 
+export function modeloConfirmacaoDiaV2Ativo(env: Record<string, string | undefined>): boolean {
+  return env.WHATSAPP_CONFIRMACAO_DIA_V2_ATIVO === "true";
+}
+
 // ---------------------------------------------------------------------------
 // Formatos ({{2}}, {{3}}, {{4}})
 
@@ -71,10 +80,55 @@ export function formatarHorarioLimite(valor: string): string | null {
 }
 
 // ---------------------------------------------------------------------------
+// Prazo da confirmação (modelo v2, fuso de SP)
+//   envio antes das 12h      → hoje, no horário limite da clínica (17h)
+//   envio a partir das 12h   → amanhã, no horário limite
+//   sessão antes desse prazo → 2h antes da sessão
+//   2h antes já passou       → o próprio início da sessão (nunca um prazo vencido)
+
+export const HORA_CORTE_PRAZO_CONFIRMACAO = 12;
+export const ANTECEDENCIA_PRAZO_CONFIRMACAO_MS = 2 * 60 * 60 * 1000;
+
+function chaveDiaSP(c: { ano: number; mes: number; dia: number }): string {
+  return `${c.ano}-${c.mes}-${c.dia}`;
+}
+
+// null se o horário limite salvo não for HH:mm.
+export function calcularPrazoConfirmacao(p: {
+  envio: Date;
+  inicioSessao: Date;
+  horarioLimite: string; // Clinica.horarioLimiteConfirmacao, "17:00"
+}): { prazo: Date; texto: string } | null {
+  const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(p.horarioLimite.trim());
+  if (!m) return null;
+  const hoje = componentesSP(p.envio);
+  const diaBase = hoje.hora < HORA_CORTE_PRAZO_CONFIRMACAO ? hoje : componentesSP(criarDataSP(hoje.ano, hoje.mes, hoje.dia + 1, 12));
+  let prazo = criarDataSP(diaBase.ano, diaBase.mes, diaBase.dia, Number(m[1]), Number(m[2]));
+  if (p.inicioSessao.getTime() < prazo.getTime()) {
+    prazo = new Date(p.inicioSessao.getTime() - ANTECEDENCIA_PRAZO_CONFIRMACAO_MS);
+  }
+  if (prazo.getTime() <= p.envio.getTime()) prazo = p.inicioSessao;
+
+  const cp = componentesSP(prazo);
+  const amanha = componentesSP(criarDataSP(hoje.ano, hoje.mes, hoje.dia + 1, 12));
+  const hora = horaMinutoComH(cp.hora, cp.minuto);
+  const ddmm = `${String(cp.dia).padStart(2, "0")}/${String(cp.mes).padStart(2, "0")}`;
+  let texto: string;
+  if (chaveDiaSP(cp) === chaveDiaSP(hoje)) texto = `hoje, às ${hora}`;
+  else if (chaveDiaSP(cp) === chaveDiaSP(amanha)) texto = `amanhã (${ddmm}), às ${hora}`;
+  else texto = `${ddmm}, às ${hora}`; // não acontece: o prazo fica entre agora e amanhã
+  return { prazo, texto };
+}
+
+// ---------------------------------------------------------------------------
 // Textos (precisam bater exatamente com o aprovado / pedido)
 
 const TEXTO_MODELO =
   "Oiê, {{1}}! Tudo bem? 🌸\n\nEstamos passando para confirmar a sua sessão com a Dra. Pâmela Rachid no dia *{{2}}*, às *{{3}}*. 🗓\n\nPodemos confirmar? ✅\n\n⚠️ *Importante:* caso não haja confirmação até hoje, às *{{4}}*, o horário será automaticamente cancelado.";
+
+// Corpo do confirmacao_sessao_dia_v2 (a cadastrar na Meta): {{4}} é o prazo inteiro.
+const TEXTO_MODELO_V2 =
+  "Oiê, {{1}}! Tudo bem? 🌸\n\nEstamos passando para confirmar a sua sessão com a Dra. Pâmela Rachid no dia *{{2}}*, às *{{3}}*. 🗓\n\nPodemos confirmar? ✅\n\n⚠️ *Importante:* caso não haja confirmação até *{{4}}*, o horário será liberado.\n\n👇 Toque em uma das opções abaixo para responder.";
 
 export function parametrosModeloConfirmacaoDia(p: {
   primeiroNome: string;
@@ -86,8 +140,8 @@ export function parametrosModeloConfirmacaoDia(p: {
 }
 
 // Texto gravado no histórico: o corpo do modelo com as variáveis preenchidas.
-export function textoModeloConfirmacaoDia(parametros: string[]): string {
-  return parametros.reduce((t, valor, i) => t.split(`{{${i + 1}}}`).join(valor), TEXTO_MODELO);
+export function textoModeloConfirmacaoDia(parametros: string[], v2 = false): string {
+  return parametros.reduce((t, valor, i) => t.split(`{{${i + 1}}}`).join(valor), v2 ? TEXTO_MODELO_V2 : TEXTO_MODELO);
 }
 
 export function textoSessaoConfirmada(data: string, hora: string): string {

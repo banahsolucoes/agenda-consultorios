@@ -13,6 +13,7 @@ import {
   janelaLembrete30min,
   modalidadeSessao,
   modeloLinkLembrete30minAtivo,
+  modelosV2Lembrete30min,
   motivoInelegivelLembrete30min,
   planejarEnvioLembrete30min,
 } from "@/lib/whatsapp/lembrete30min";
@@ -48,6 +49,7 @@ export async function processarLembretes30min(
 ): Promise<ResumoLembrete30min> {
   const { ativo, somenteTeste } = flagsLembrete30min(env);
   const modeloLinkAtivo = modeloLinkLembrete30minAtivo(env);
+  const modelosV2 = modelosV2Lembrete30min(env);
   const resumo: ResumoLembrete30min = {
     ativo,
     somenteTeste,
@@ -163,6 +165,7 @@ export async function processarLembretes30min(
         agora,
         linkMeet: ag.linkMeet,
         modeloLinkAtivo,
+        modelosV2,
       });
 
       const resultado =

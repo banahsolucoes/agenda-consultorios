@@ -11,11 +11,21 @@ import { montarTextoLinkMeetDia } from "@/lib/whatsapp/linkMeetAuto";
 // Modelo da Meta para janela fechada (pt_BR, Utilidade). Botão de URL
 // dinâmica índice 0: https://meet.google.com/{{1}}.
 export const TEMPLATE_LINK_SESSAO_DIA = "link_sessao_dia";
+// Sem a frase do botão no meio e com a linha do botão no fim (mesmo botão).
+// Só com WHATSAPP_LINK_SESSAO_DIA_V2_ATIVO = "true" (ausente = modelo atual).
+export const TEMPLATE_LINK_SESSAO_DIA_V2 = "link_sessao_dia_v2";
 
 // Corpo do modelo, idêntico ao cadastrado na Meta. Também é o texto gravado
 // no histórico (preenchido).
 const TEXTO_MODELO_LINK_SESSAO_DIA =
   "Olá, {{1}}!!! 💜\nEsse será o link para a sua sessão no dia *{{2}}*, às *{{3}}*.\n🔗 Na hora da sessão, é só tocar no botão abaixo para entrar.\nSessão {{4}}\nQualquer coisa, estamos por aqui.\n\nDai 🥰";
+
+const TEXTO_MODELO_LINK_SESSAO_DIA_V2 =
+  "Olá, {{1}}!!! 💜\nEsse será o link para a sua sessão no dia *{{2}}*, às *{{3}}*.\nSessão {{4}}\nQualquer coisa, estamos por aqui.\n\nDai 🥰\n\n👇 Toque no botão abaixo para acessar.";
+
+export function modeloLinkSessaoDiaV2Ativo(env: Record<string, string | undefined>): boolean {
+  return env.WHATSAPP_LINK_SESSAO_DIA_V2_ATIVO === "true";
+}
 
 // WHATSAPP_LINK_MEET_MODELO_ATIVO: só "true" usa o modelo (ausente =
 // desligado até a Meta aprovar). Desligada, janela fechada vira "pulada".
@@ -87,8 +97,9 @@ export function parametrosModeloLinkSessaoDia(p: {
 }
 
 // Texto do histórico para o modelo: o corpo preenchido + o destino do botão.
-export function textoModeloLinkSessaoDia(parametros: string[], linkMeet: string): string {
-  const corpo = parametros.reduce((t, valor, i) => t.split(`{{${i + 1}}}`).join(valor), TEXTO_MODELO_LINK_SESSAO_DIA);
+export function textoModeloLinkSessaoDia(parametros: string[], linkMeet: string, v2 = false): string {
+  const modelo = v2 ? TEXTO_MODELO_LINK_SESSAO_DIA_V2 : TEXTO_MODELO_LINK_SESSAO_DIA;
+  const corpo = parametros.reduce((t, valor, i) => t.split(`{{${i + 1}}}`).join(valor), modelo);
   return `${corpo}\n\n[Botão: ${linkMeet.trim()}]`;
 }
 
@@ -104,7 +115,7 @@ export interface DadosTextoLinksDia {
 
 export type PlanoLinksDia =
   | { via: "livre"; texto: string }
-  | { via: "modelo"; parametros: [string, string, string, string]; sufixoBotaoUrl: string; texto: string }
+  | { via: "modelo"; template: string; parametros: [string, string, string, string]; sufixoBotaoUrl: string; texto: string }
   | { via: "pular"; motivo: string };
 
 // Janela de 24h aberta → texto livre com Clinica.templateMeet (mesmo texto do
@@ -114,6 +125,7 @@ export function planejarEnvioLinksDia(p: {
   janelaAbertaAte: Date | null;
   agora: Date;
   modeloAtivo: boolean;
+  modeloV2Ativo?: boolean;
   templateMeet: string;
   dados: DadosTextoLinksDia;
 }): PlanoLinksDia {
@@ -125,7 +137,14 @@ export function planejarEnvioLinksDia(p: {
   if (!codigo) return { via: "pular", motivo: MOTIVO_LINK_FORA_DO_PADRAO };
   if (!p.modeloAtivo) return { via: "pular", motivo: MOTIVO_JANELA_FECHADA_MODELO_INATIVO };
   const parametros = parametrosModeloLinkSessaoDia(dados);
-  return { via: "modelo", parametros, sufixoBotaoUrl: codigo, texto: textoModeloLinkSessaoDia(parametros, dados.linkMeet) };
+  const v2 = p.modeloV2Ativo ?? false;
+  return {
+    via: "modelo",
+    template: v2 ? TEMPLATE_LINK_SESSAO_DIA_V2 : TEMPLATE_LINK_SESSAO_DIA,
+    parametros,
+    sufixoBotaoUrl: codigo,
+    texto: textoModeloLinkSessaoDia(parametros, dados.linkMeet, v2),
+  };
 }
 
 // Conversa de janela aberta do telefone do paciente (a de janela mais longa),

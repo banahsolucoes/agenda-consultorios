@@ -15,12 +15,14 @@ import { agendarLinkMeetAposSim } from "@/lib/whatsapp/linkMeetAutoEnvio";
 import {
   ESTADO_REAGENDAMENTO,
   TEMPLATE_CONFIRMACAO_DIA,
+  TEMPLATE_CONFIRMACAO_DIA_V2,
   TEXTO_REAGENDAMENTO_FINAL,
   TIPO_MENSAGEM_CONFIRMACAO_DIA,
   TIPO_MENSAGEM_CONFIRMACAO_DIA_SIM,
   TIPO_MENSAGEM_REAGENDAMENTO_FINAL,
   TIPO_MENSAGEM_REAGENDAMENTO_PERGUNTA,
   TIPOS_PEDIDO_CONFIRMACAO,
+  calcularPrazoConfirmacao,
   classificarRespostaDigitada,
   confirmacaoDiaAtiva,
   decidirClassificacao,
@@ -30,6 +32,7 @@ import {
   formatarHorarioLimite,
   lerPayloadConfirmacaoDia,
   mensagensRespostaSim,
+  modeloConfirmacaoDiaV2Ativo,
   motivoForaConfirmacaoDia,
   parametrosModeloConfirmacaoDia,
   payloadsBotoesConfirmacaoDia,
@@ -182,6 +185,9 @@ export async function enviarConfirmacaoDia(
   const canal = canalDeEnvioDaConversa(registro);
   const clinica = await prisma.clinica.findUnique({ where: { id: clinicaId }, select: { horarioLimiteConfirmacao: true } });
   const limite = formatarHorarioLimite(clinica!.horarioLimiteConfirmacao)!;
+  // Modelo v2: prazo calculado por sessão no momento do envio (manhã → hoje,
+  // tarde → amanhã, sessão antes disso → 2h antes). Desligado: modelo antigo.
+  const v2 = modeloConfirmacaoDiaV2Ativo(env);
 
   // Recalcula a lista no servidor: nunca confia na prévia do navegador.
   for (const ag of await carregarDoDia(clinicaId, limites)) {
@@ -206,11 +212,13 @@ export async function enviarConfirmacaoDia(
         primeiroNome: primeiroNome(ag.paciente.nome),
         data: formatarDataConfirmacaoDia(ag.inicio),
         hora: formatarHoraConfirmacaoDia(ag.inicio),
-        limite,
+        limite: v2
+          ? calcularPrazoConfirmacao({ envio: marcadoEm, inicioSessao: ag.inicio, horarioLimite: clinica!.horarioLimiteConfirmacao })!.texto
+          : limite,
       });
       const resultado = await enviarTemplateCorpo(
         telefoneE164,
-        TEMPLATE_CONFIRMACAO_DIA,
+        v2 ? TEMPLATE_CONFIRMACAO_DIA_V2 : TEMPLATE_CONFIRMACAO_DIA,
         parametros,
         canal,
         payloadsBotoesConfirmacaoDia(ag.id)
@@ -229,7 +237,7 @@ export async function enviarConfirmacaoDia(
           pacienteId: ag.pacienteId,
           // Mesma chave em que o webhook grava a resposta (wa_id da Meta).
           telefone: resultado.waId || telefoneE164,
-          texto: textoModeloConfirmacaoDia(parametros),
+          texto: textoModeloConfirmacaoDia(parametros, v2),
           wamid: resultado.wamid ?? null,
           agendamentoId: ag.id,
         });

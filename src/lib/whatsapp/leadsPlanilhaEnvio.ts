@@ -6,6 +6,8 @@ import {
   ORIGEM_LEAD_PLANILHA,
   STATUS_OK,
   TEMPLATE_PRIMEIRO_CONTATO_LEAD,
+  TEMPLATE_PRIMEIRO_CONTATO_LEAD_V2,
+  modeloPrimeiroContatoLeadV2Ativo,
   TIPO_MENSAGEM_PRIMEIRO_CONTATO_LEAD,
   chaveTelefone,
   flagsLeadsPlanilha,
@@ -53,6 +55,7 @@ export async function processarLeadsPlanilha(
   env: Record<string, string | undefined> = process.env
 ): Promise<ResumoLeadsPlanilha> {
   const { ativo, somenteTeste } = flagsLeadsPlanilha(env);
+  const v2 = modeloPrimeiroContatoLeadV2Ativo(env);
   const resumo: ResumoLeadsPlanilha = {
     ativo,
     somenteTeste,
@@ -107,7 +110,7 @@ export async function processarLeadsPlanilha(
       try {
         resultado = await enviarTemplateCorpo(
           envio.telefone,
-          TEMPLATE_PRIMEIRO_CONTATO_LEAD,
+          v2 ? TEMPLATE_PRIMEIRO_CONTATO_LEAD_V2 : TEMPLATE_PRIMEIRO_CONTATO_LEAD,
           [envio.nome, envio.cta],
           canal
         );
@@ -125,7 +128,7 @@ export async function processarLeadsPlanilha(
       resumo.enviados++;
       marcacoes.push({ linha: envio.linha, texto: STATUS_OK });
       try {
-        await gravarEnvio(registro.clinicaId, registro.id, envio, resultado.wamid ?? null, resultado.waId);
+        await gravarEnvio(registro.clinicaId, registro.id, envio, resultado.wamid ?? null, resultado.waId, v2);
       } catch (erro) {
         console.error("[leads planilha] enviado, mas falhou ao gravar no histórico", {
           linha: envio.linha,
@@ -169,7 +172,8 @@ async function gravarEnvio(
   canalWhatsAppId: string,
   envio: EnvioPlanejado,
   wamid: string | null,
-  waId: string | undefined
+  waId: string | undefined,
+  v2: boolean
 ) {
   const agora = new Date();
   const chave = { clinicaId, telefone: waId || envio.telefone, modo: "LEAD", canalWhatsAppId };
@@ -193,7 +197,7 @@ async function gravarEnvio(
     data: {
       conversaId: conversa.id,
       direcao: "saida",
-      texto: textoHistoricoPrimeiroContato(envio.nome, envio.cta),
+      texto: textoHistoricoPrimeiroContato(envio.nome, envio.cta, v2),
       tipo: TIPO_MENSAGEM_PRIMEIRO_CONTATO_LEAD,
       respondidaPorIa: false,
       wamid,

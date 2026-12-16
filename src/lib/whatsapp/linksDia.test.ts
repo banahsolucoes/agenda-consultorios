@@ -5,6 +5,7 @@ import {
   MOTIVO_LINK_FORA_DO_PADRAO,
   conversaJanelaAberta,
   modeloLinkSessaoDiaAtivo,
+  modeloLinkSessaoDiaV2Ativo,
   motivoPularLinksDia,
   parametrosModeloLinkSessaoDia,
   planejarEnvioLinksDia,
@@ -130,6 +131,7 @@ describe("planejarEnvioLinksDia", () => {
   it("janela fechada + modelo ligado → modelo com o código do Meet no botão", () => {
     expect(planejarEnvioLinksDia({ janelaAbertaAte: null, agora, modeloAtivo: true, templateMeet, dados })).toEqual({
       via: "modelo",
+      template: "link_sessao_dia",
       parametros: ["Ana", "02/12", "14:30", "3/4"],
       sufixoBotaoUrl: "abc-defg-hij",
       texto: expect.stringContaining("Sessão 3/4"),
@@ -186,5 +188,32 @@ describe("conversaJanelaAberta", () => {
       { id: "b", telefone: "5511987654321", janelaAbertaAte: null },
     ];
     expect(conversaJanelaAberta("5511987654321", conversas, agora)).toBeNull();
+  });
+});
+
+describe("link_sessao_dia_v2", () => {
+  const agora2 = new Date("2026-12-02T12:00:00Z");
+  const dados2 = {
+    nomePaciente: "Ana Souza",
+    primeiroNome: "Ana",
+    inicio: new Date("2026-12-02T17:30:00Z"),
+    linkMeet: "https://meet.google.com/abc-defg-hij",
+    numeroSessao: 3,
+    totalPacote: 4,
+    ehAtendimentoUnico: false,
+  };
+
+  it("flag desligada por padrão; ligada → modelo _v2 com a linha do botão no fim e sem a frase do meio", () => {
+    expect(modeloLinkSessaoDiaV2Ativo({})).toBe(false);
+    expect(modeloLinkSessaoDiaV2Ativo({ WHATSAPP_LINK_SESSAO_DIA_V2_ATIVO: "true" })).toBe(true);
+    const r = planejarEnvioLinksDia({ janelaAbertaAte: null, agora: agora2, modeloAtivo: true, modeloV2Ativo: true, templateMeet: "", dados: dados2 });
+    expect(r).toEqual({
+      via: "modelo",
+      template: "link_sessao_dia_v2",
+      parametros: ["Ana", "02/12", "14:30", "3/4"],
+      sufixoBotaoUrl: "abc-defg-hij",
+      texto:
+        "Olá, Ana!!! 💜\nEsse será o link para a sua sessão no dia *02/12*, às *14:30*.\nSessão 3/4\nQualquer coisa, estamos por aqui.\n\nDai 🥰\n\n👇 Toque no botão abaixo para acessar.\n\n[Botão: https://meet.google.com/abc-defg-hij]",
+    });
   });
 });

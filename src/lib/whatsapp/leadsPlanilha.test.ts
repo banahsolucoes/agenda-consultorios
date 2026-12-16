@@ -9,6 +9,8 @@ import {
   parseLinhasPlanilha,
   planejarLeads,
   textoColunaParaStatus,
+  TEMPLATE_PRIMEIRO_CONTATO_LEAD_V2,
+  modeloPrimeiroContatoLeadV2Ativo,
   textoHistoricoPrimeiroContato,
   validarTelefoneLead,
   type LinhaPlanilhaLead,
@@ -283,6 +285,18 @@ describe("números estrangeiros (§10.21)", () => {
   it("status 131049 para número dos EUA → MARKETING INDISPONÍVEL EUA", () => {
     expect(textoColunaParaStatus({ status: "failed", recipient_id: "14073081482", errors: [{ code: 131049 }] })).toBe(
       "MARKETING INDISPONÍVEL EUA"
+    );
+  });
+});
+
+describe("primeiro_contato_lead_v2", () => {
+  it("variável desligada por padrão; texto do histórico com a linha dos botões no fim", () => {
+    expect(modeloPrimeiroContatoLeadV2Ativo({})).toBe(false);
+    expect(modeloPrimeiroContatoLeadV2Ativo({ WHATSAPP_PRIMEIRO_CONTATO_LEAD_V2_ATIVO: "true" })).toBe(true);
+    expect(TEMPLATE_PRIMEIRO_CONTATO_LEAD_V2).toBe("primeiro_contato_lead_v2");
+    const v2 = textoHistoricoPrimeiroContato("Ana", "voz e comunicação", true);
+    expect(v2).toBe(
+      `${textoHistoricoPrimeiroContato("Ana", "voz e comunicação")}\n\n👇 Toque em uma das opções abaixo para responder.`
     );
   });
 });

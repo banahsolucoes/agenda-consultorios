@@ -79,7 +79,7 @@ describe("processarSessaoComecando", () => {
         respondidaPorIa: false,
         agendamentoId: "ag1",
         wamid: "wamid.x",
-        texto: expect.stringContaining("Olá, Ana! Sua sessão já vai começar."),
+        texto: expect.stringContaining("Olá, Ana! ✨ Sua sessão com a Dra. Pâmela já vai começar."),
       }),
     });
   });

@@ -702,6 +702,9 @@ Substitui o lembrete automático de 48h (§10.5, agora travado por env). A equip
 
 **Testes**: `confirmacaoDia.test.ts` (formatos de data/hora/limite, textos exatos, critério, payload, classificação digitada, decisão incl. SIM duplicado e horário mudado, trava de data/horário, `decidirClassificacao`), `confirmacaoDiaEnvio.test.ts` (prévia, envio/reserva/falha, botão por payload e por `context.id`, SIM duplicado, NÃO, travas, digitado, modo REAGENDAMENTO, os 5 exemplos reais com a IA mockada, rajada, IA desligada, SIM agenda o link), `classificarRespostaConfirmacao.test.ts` (SDK mockado: parâmetros da chamada, saída, falhas), `linkMeetAuto.test.ts` (cenários de horário de envio, reconferência, texto), `linkMeetAutoEnvio.test.ts` (agendamento, envio, janela fechada, reserva concorrente, erro da Meta, cron), `cron/whatsapp-lembretes/route.test.ts` (pulo do link antigo), `leadRegras.test.ts` (modo REAGENDAMENTO, tipos automáticos, eco), `agendamentoInicio.test.ts`, `confirmacaoIndividualEnvio.test.ts` (conversa pela chave do Funil/pacienteId, estado do popup, envio com ids CONFDIA, janela fechada, elegibilidade, reenvio, erro da Meta) e os blocos "confirmação individual" de `confirmacaoDia.test.ts` (texto, botões e limite de 20, popup, elegibilidade) e `confirmacaoDiaEnvio.test.ts` (botão e digitado casando com a mensagem individual, reenvio).
 
+**Prazo da confirmação — modelo v2 (2026-12-16)**. Caso real: em 16/12 às 18h28 o botão "Confirmação do dia" foi usado para o dia 21/12 e a Michele recebeu "caso não haja confirmação até hoje, às 17h" — prazo já vencido. O "17h" vinha de `Clinica.horarioLimiteConfirmacao` ({{4}}), mas o "até hoje" é fixo no corpo aprovado de `confirmacao_sessao_dia`. **O sistema não cancela sozinho**: nenhum código muda o status por falta de confirmação (cancelamento só pelo painel); o texto "será automaticamente cancelado" é só aviso. Por isso o prazo não é guardado na sessão.
+Regra nova (`calcularPrazoConfirmacao`, fuso de SP, no momento do envio de cada sessão): envio antes das 12h → "hoje, às 17h"; a partir das 12h → "amanhã (dd/mm), às 17h" (17h = horário limite da clínica); sessão antes desse prazo → 2h antes da sessão ("hoje, às 13h", "amanhã (17/12), às 7h"); se 2h antes já passou → o início da sessão (nunca um prazo vencido). Vai inteiro em {{4}} do modelo novo `confirmacao_sessao_dia_v2` (mesmo corpo, "até *{{4}}*, o horário será liberado.", mais a linha "👇 Toque em uma das opções abaixo para responder.", mesmos botões e na mesma ordem: "SIM, confirmo" / "NÃO, preciso remarcar"). Só com `WHATSAPP_CONFIRMACAO_DIA_V2_ATIVO=true`; ausente = modelo antigo (até a Meta aprovar). O tipo da mensagem gravada continua `confirmacao_sessao_dia`, então as respostas seguem o mesmo tratamento. Testes em `confirmacaoDia.test.ts` ("prazo da confirmação") e `confirmacaoDiaEnvio.test.ts` ("modelo v2").
+
 ### 10.19 Enviar links do dia em lote — número do consultório (2026-12-04)
 
 Botão **"Enviar links do dia"** na barra da agenda (`AgendaCalendario.tsx`), ao lado de "Confirmação do dia", mesma permissão (`atenderWhatsapp`, conferida na rota). Manda o link do Meet das sessões online confirmadas de um dia pelo **canal do consultório** (`PHONE_NUMBER_ID_CONSULTORIO`), sem esperar o envio automático das 8h (§10.18).
@@ -820,7 +823,7 @@ Números de `WHATSAPP_NUMEROS_EQUIPE` (lista por vírgula; comparação ignora o
 **Modelos** (Utilidade, pt_BR):
 - `aviso_dra_na_sala`: corpo "Olá, {{1}}! A Dra. Pâmela já está na sala te esperando 😊 Toque no botão abaixo para entrar na sessão." + botão URL "Entrar na sessão" → `https://meet.google.com/{{1}}`. Só pedido da Pâmela.
 - `aviso_dra_na_sala_sem_link`: corpo "Olá, {{1}}! A Dra. Pâmela já está na sala te esperando 😊". Só pedido da Pâmela.
-- `aviso_dra_na_sala_v2` (2026-12-14): corpo "Olá, {{1}}! A Dra. já está na sala te esperando 😊 Toque no botão abaixo para entrar na sessão." + botão URL "Entrar na sessão" → `https://meet.google.com/{{1}}`. Qualquer profissional.
+- `aviso_dra_na_sala_v2` (2026-12-14; corpo final 2026-12-16): "Olá, {{1}}! A Dra. já está na sala te esperando 😊\n\n👇 Toque no botão abaixo para acessar." + botão URL "Entrar na sessão" → `https://meet.google.com/{{1}}`. Qualquer profissional.
 - `aviso_dra_na_sala_sem_link_v2` (2026-12-14): corpo "Olá, {{1}}! A Dra. já está na sala te esperando 😊". Qualquer profissional.
 
 Envs: `WHATSAPP_NUMEROS_EQUIPE`, `WHATSAPP_NUMERO_PAMELA`, `WHATSAPP_AVISO_SALA_MODELO_ATIVO`, `WHATSAPP_AVISO_SALA_V2_ATIVO` (as duas últimas desligadas se ausentes).
@@ -911,6 +914,24 @@ Código: `MENSAGEM_PASSAGEM_HUMANO` / `MENSAGEM_PASSAGEM_HUMANO_SOBRIA` (`leadRe
 O exemplo "Vamos confirmar isso aqui e já te retornamos" do prompt do lead (informação fora das instruções) também passou a ser a frase única.
 
 **Quem é a Daiane** (os dois prompts): se perguntarem direto se é robô, IA ou pessoa, a resposta é "Sou a Daiane, o atendimento automático do consultório da Dra. Pâmela 😊 Se preferir falar com uma pessoa, é só me dizer." (pedir para falar com uma pessoa já é motivo de passagem); nunca "assistente digital" e, fora dessa pergunta, o assunto não aparece. A Daiane fala de si sempre no feminino ("obrigada", "ocupada"). No "Nunca": afirmar sobre a Dra. Pâmela o que não está escrito no prompt (números, tipos de paciente, experiências como "já acompanhou muitos cantores"). Testes estáticos em `pacienteRegras.test.ts` ("prompts: quem é a Daiane").
+
+### 10.29 Modelos _v2 com a linha dos botões (2026-12-16)
+
+Todo modelo com botão termina com uma linha que diz o que tocar: botão de resposta → "👇 Toque em uma das opções abaixo para responder."; botão de link → "👇 Toque no botão abaixo para acessar." (presencial: "…para ver como chegar."). Editar um modelo aprovado o tira do ar até a Meta reaprovar, então cada um ganhou uma versão `_v2` (mesmas variáveis, mesma ordem, mesmos botões), ligada por uma variável própria, **desligada por padrão** (ausente = modelo atual):
+
+| Modelo novo | Variável | Código |
+|---|---|---|
+| `confirmacao_sessao_dia_v2` (prazo em {{4}}, "o horário será liberado") | `WHATSAPP_CONFIRMACAO_DIA_V2_ATIVO` | `confirmacaoDia.ts` (§10.18) |
+| `primeiro_contato_lead_v2` | `WHATSAPP_PRIMEIRO_CONTATO_LEAD_V2_ATIVO` | `leadsPlanilha.ts` / `leadsPlanilhaEnvio.ts` |
+| `lembrete_sessao_online_link_v2` (sem a frase do botão no meio; só quando `WHATSAPP_LEMBRETE_30MIN_MODELO_LINK` também está ligada) | `WHATSAPP_LEMBRETE_30MIN_ONLINE_LINK_V2_ATIVO` | `lembrete30min.ts` |
+| `lembrete_sessao_presencial_v2` ("ver como chegar") | `WHATSAPP_LEMBRETE_30MIN_PRESENCIAL_V2_ATIVO` | `lembrete30min.ts` |
+| `link_sessao_dia_v2` (sem a frase do botão no meio) | `WHATSAPP_LINK_SESSAO_DIA_V2_ATIVO` | `linksDia.ts` / `linksDiaEnvio.ts` |
+| `sessao_comecando_v2` (mesmo cabeçalho; sem "Clique abaixo") | `WHATSAPP_SESSAO_COMECANDO_V2_ATIVO` | `sessaoComecando.ts` |
+| `aviso_dra_na_sala_v2` / `aviso_dra_na_sala_sem_link_v2` (sem nome da profissional; o sem link não tem botão nem a linha) | `WHATSAPP_AVISO_SALA_V2_ATIVO` (já existia) | `comandoEquipe.ts` (§10.23) |
+
+Fora por ora: `aviso_gravacao_disponivel` (em análise na Meta) e `confirmacao_agenda` (número da agenda).
+
+**Histórico = texto real da Meta**: o texto gravado em `MensagemWhatsapp` passou a ser o corpo cadastrado na Meta (lido da conta em 2026-12-16): `sessao_comecando` (cabeçalho "*Sessão da Fono Pâmela Rachid*", corpo com "✨ … Até já! 💜", botão "Acessar a Sessão"), `aviso_gravacao_disponivel` (corpo em análise, com "👇🏻👇🏻👇🏻"), `aviso_dra_na_sala` ("😊." e a frase do botão em parágrafo próprio, botão "Entrar na Sessão") e todos os `_v2`. Na conta do consultório, em 2026-12-16, **não existiam** `aviso_dra_na_sala_sem_link`, `aviso_dra_na_sala_v2` nem `aviso_dra_na_sala_sem_link_v2`; `boasvindas` existe e não é usado. Testes: `*.test.ts` de cada módulo (blocos "_v2").
 
 ## 11. Módulo Mentoria
 

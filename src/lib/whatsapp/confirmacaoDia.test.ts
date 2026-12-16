@@ -342,3 +342,76 @@ describe("confirmação individual (1º botão do cartão)", () => {
     expect(traduzirErroEnvioIndividual("Invalid parameter")).toBe("Falha no envio pelo WhatsApp: Invalid parameter.");
   });
 });
+
+import {
+  TEMPLATE_CONFIRMACAO_DIA_V2,
+  calcularPrazoConfirmacao,
+  modeloConfirmacaoDiaV2Ativo,
+} from "./confirmacaoDia";
+
+describe("prazo da confirmação (modelo v2, fuso de SP = UTC-3)", () => {
+  const prazo = (envio: string, inicio: string, horarioLimite = "17:00") =>
+    calcularPrazoConfirmacao({ envio: new Date(envio), inicioSessao: new Date(inicio), horarioLimite });
+  const sessao2112 = "2026-12-21T18:15:00Z"; // 21/12, 15h15 em SP
+
+  it("manhã (antes das 12h) → hoje, às 17h", () => {
+    expect(prazo("2026-12-16T13:00:00Z", sessao2112)).toEqual({ prazo: new Date("2026-12-16T20:00:00Z"), texto: "hoje, às 17h" });
+    expect(prazo("2026-12-16T14:59:00Z", sessao2112)?.texto).toBe("hoje, às 17h"); // 11h59
+  });
+
+  it("a partir das 12h → amanhã (dd/mm), às 17h (caso da Michele: 16/12 às 18h28)", () => {
+    expect(prazo("2026-12-16T15:00:00Z", sessao2112)?.texto).toBe("amanhã (17/12), às 17h"); // 12h00
+    expect(prazo("2026-12-16T21:28:00Z", sessao2112)).toEqual({
+      prazo: new Date("2026-12-17T20:00:00Z"),
+      texto: "amanhã (17/12), às 17h",
+    });
+  });
+
+  it("sessão antes do prazo → 2h antes da sessão", () => {
+    // Manhã, sessão hoje às 15h → hoje às 13h; às 15h15 → 13h15.
+    expect(prazo("2026-12-16T12:00:00Z", "2026-12-16T18:00:00Z")?.texto).toBe("hoje, às 13h");
+    expect(prazo("2026-12-16T12:00:00Z", "2026-12-16T18:15:00Z")?.texto).toBe("hoje, às 13h15");
+    // Tarde, sessão amanhã às 9h → amanhã às 7h.
+    expect(prazo("2026-12-16T18:00:00Z", "2026-12-17T12:00:00Z")).toEqual({
+      prazo: new Date("2026-12-17T10:00:00Z"),
+      texto: "amanhã (17/12), às 7h",
+    });
+    // Sessão amanhã às 19h (depois das 17h): fica o horário limite.
+    expect(prazo("2026-12-16T18:00:00Z", "2026-12-17T22:00:00Z")?.texto).toBe("amanhã (17/12), às 17h");
+  });
+
+  it("2h antes já passou → o próprio início da sessão (nunca um prazo vencido)", () => {
+    // 14h, sessão às 15h: 13h já passou.
+    expect(prazo("2026-12-16T17:00:00Z", "2026-12-16T18:00:00Z")?.texto).toBe("hoje, às 15h");
+  });
+
+  it("virada de dia, de mês e de ano", () => {
+    // 23h30 de 16/12 em SP já é 17/12 em UTC: "amanhã" continua sendo 17/12.
+    expect(prazo("2026-12-17T02:30:00Z", sessao2112)?.texto).toBe("amanhã (17/12), às 17h");
+    // 22h, sessão à 1h de amanhã → 23h de hoje.
+    expect(prazo("2026-12-17T01:00:00Z", "2026-12-17T04:00:00Z")?.texto).toBe("hoje, às 23h");
+    // 23h30, sessão às 0h30 de amanhã → 22h30 já passou → início da sessão.
+    expect(prazo("2026-12-17T02:30:00Z", "2026-12-17T03:30:00Z")?.texto).toBe("amanhã (17/12), às 0h30");
+    // Madrugada (1h de SP) conta como manhã: hoje é 17/12.
+    expect(prazo("2026-12-17T04:00:00Z", sessao2112)?.texto).toBe("hoje, às 17h");
+    expect(prazo("2026-12-31T18:00:00Z", "2027-01-05T13:00:00Z")?.texto).toBe("amanhã (01/01), às 17h");
+    expect(prazo("2026-11-30T18:00:00Z", "2026-12-05T13:00:00Z")?.texto).toBe("amanhã (01/12), às 17h");
+  });
+
+  it("usa o horário limite da clínica; valor inválido → null", () => {
+    expect(prazo("2026-12-16T13:00:00Z", sessao2112, "17:30")?.texto).toBe("hoje, às 17h30");
+    expect(prazo("2026-12-16T13:00:00Z", sessao2112, "17h")).toBeNull();
+  });
+
+  it("modelo v2: corpo com o prazo inteiro em {{4}} e a linha dos botões; flag desligada por padrão", () => {
+    expect(TEMPLATE_CONFIRMACAO_DIA_V2).toBe("confirmacao_sessao_dia_v2");
+    expect(modeloConfirmacaoDiaV2Ativo({})).toBe(false);
+    expect(modeloConfirmacaoDiaV2Ativo({ WHATSAPP_CONFIRMACAO_DIA_V2_ATIVO: "true" })).toBe(true);
+    const params = parametrosModeloConfirmacaoDia({ primeiroNome: "Ana", data: "21/12 (segunda-feira)", hora: "15h15", limite: "amanhã (17/12), às 17h" });
+    expect(textoModeloConfirmacaoDia(params, true)).toBe(
+      "Oiê, Ana! Tudo bem? 🌸\n\nEstamos passando para confirmar a sua sessão com a Dra. Pâmela Rachid no dia *21/12 (segunda-feira)*, às *15h15*. 🗓\n\nPodemos confirmar? ✅\n\n⚠️ *Importante:* caso não haja confirmação até *amanhã (17/12), às 17h*, o horário será liberado.\n\n👇 Toque em uma das opções abaixo para responder."
+    );
+    // Modelo antigo continua igual.
+    expect(textoModeloConfirmacaoDia(params)).toContain("caso não haja confirmação até hoje, às *amanhã");
+  });
+});

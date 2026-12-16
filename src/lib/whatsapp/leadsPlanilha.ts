@@ -11,6 +11,14 @@ export const PLANILHA_LEADS_ID = "1eJTW7gSQ_OVlKt4ncf1ZyUw7dj9gruELsB6pQwP4sZQ";
 export const PLANILHA_LEADS_ABA = "Página1";
 
 export const TEMPLATE_PRIMEIRO_CONTATO_LEAD = "primeiro_contato_lead";
+// Mesmo corpo + linha dos botões, mesmos botões. Só com
+// WHATSAPP_PRIMEIRO_CONTATO_LEAD_V2_ATIVO = "true" (ausente = modelo atual).
+export const TEMPLATE_PRIMEIRO_CONTATO_LEAD_V2 = "primeiro_contato_lead_v2";
+export const LINHA_BOTOES_RESPOSTA = "👇 Toque em uma das opções abaixo para responder.";
+
+export function modeloPrimeiroContatoLeadV2Ativo(env: Record<string, string | undefined>): boolean {
+  return env.WHATSAPP_PRIMEIRO_CONTATO_LEAD_V2_ATIVO === "true";
+}
 // MensagemWhatsapp.tipo do modelo enviado. Não conta como "humano recente"
 // para a trava da IA do modo LEAD (§10.15).
 export const TIPO_MENSAGEM_PRIMEIRO_CONTATO_LEAD = "primeiro_contato_lead";
@@ -231,6 +239,7 @@ const TEXTO_PRIMEIRO_CONTATO_LEAD =
 
 // Texto gravado no histórico: o corpo real do modelo com as variáveis
 // preenchidas (a IA vê esta fala como da clínica).
-export function textoHistoricoPrimeiroContato(nome: string, cta: string): string {
-  return TEXTO_PRIMEIRO_CONTATO_LEAD.replace("{{1}}", () => nome).replace("{{2}}", () => cta);
+export function textoHistoricoPrimeiroContato(nome: string, cta: string, v2 = false): string {
+  const corpo = v2 ? `${TEXTO_PRIMEIRO_CONTATO_LEAD}\n\n${LINHA_BOTOES_RESPOSTA}` : TEXTO_PRIMEIRO_CONTATO_LEAD;
+  return corpo.replace("{{1}}", () => nome).replace("{{2}}", () => cta);
 }

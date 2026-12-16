@@ -12,6 +12,7 @@ import {
   TIPO_MENSAGEM_SESSAO_COMECANDO,
   janelaSessaoComecando,
   motivoPularSessaoComecando,
+  modeloSessaoComecandoV2Ativo,
   planejarSessaoComecando,
   sessaoComecandoAtivo,
 } from "@/lib/whatsapp/sessaoComecando";
@@ -98,7 +99,7 @@ export async function processarSessaoComecando(
       continue;
     }
     const telefoneE164 = normalizarTelefoneE164(ag.paciente.telefone!)!;
-    const plano = planejarSessaoComecando(primeiroNome(ag.paciente.nome), ag.linkMeet);
+    const plano = planejarSessaoComecando(primeiroNome(ag.paciente.nome), ag.linkMeet, modeloSessaoComecandoV2Ativo(env));
 
     // Reserva atômica antes de enviar (cron a cada minuto: a sessão aparece
     // em 2–3 execuções, e duas podem se sobrepor). Falha no envio desfaz.

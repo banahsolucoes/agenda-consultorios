@@ -356,6 +356,14 @@ function textoAvisoSalaModeloAntigo(nome: string): string {
   return `Olá, ${primeiroNome(nome)}! A Dra. Pâmela já está na sala te esperando 😊`;
 }
 
+// Corpos dos modelos com botão, iguais aos da Meta (o histórico grava o que a
+// paciente vê): aviso_dra_na_sala (aprovado) e aviso_dra_na_sala_v2.
+function textoAvisoSalaModeloComLink(nome: string, v2: boolean): string {
+  return v2
+    ? `${textoAvisoSala(nome)}\n\n👇 Toque no botão abaixo para acessar.`
+    : `${textoAvisoSalaModeloAntigo(nome)}.\n\nToque no botão abaixo para entrar na sessão.`;
+}
+
 export type PlanoAvisoSala =
   | { via: "livre"; texto: string; semLink: boolean }
   | { via: "modelo"; template: string; parametros: string[]; sufixoBotaoUrl: string | null; texto: string; semLink: boolean }
@@ -387,9 +395,15 @@ export function planejarAvisoSala(p: {
     return { via: "livre", texto: link ? `${base}\n\nLink da sessão: ${link}` : base, semLink };
   }
 
-  let modelos: { comLink: string; semLink: string; corpo: string };
+  let modelos: { comLink: string; semLink: string; corpo: string; corpoComLink: string; botao: string };
   if (modeloV2Ativo) {
-    modelos = { comLink: TEMPLATE_AVISO_SALA_V2, semLink: TEMPLATE_AVISO_SALA_SEM_LINK_V2, corpo: base };
+    modelos = {
+      comLink: TEMPLATE_AVISO_SALA_V2,
+      semLink: TEMPLATE_AVISO_SALA_SEM_LINK_V2,
+      corpo: base,
+      corpoComLink: textoAvisoSalaModeloComLink(sessao.nome, true),
+      botao: "Entrar na sessão",
+    };
   } else if (!pedidoDaPamela) {
     return {
       via: "nao_enviar",
@@ -399,7 +413,13 @@ export function planejarAvisoSala(p: {
   } else if (!modeloAtivo) {
     return { via: "nao_enviar", motivo: `a janela de 24h está fechada e o modelo ${TEMPLATE_AVISO_SALA} ainda não está ativo` };
   } else {
-    modelos = { comLink: TEMPLATE_AVISO_SALA, semLink: TEMPLATE_AVISO_SALA_SEM_LINK, corpo: textoAvisoSalaModeloAntigo(sessao.nome) };
+    modelos = {
+      comLink: TEMPLATE_AVISO_SALA,
+      semLink: TEMPLATE_AVISO_SALA_SEM_LINK,
+      corpo: textoAvisoSalaModeloAntigo(sessao.nome),
+      corpoComLink: textoAvisoSalaModeloComLink(sessao.nome, false),
+      botao: "Entrar na Sessão",
+    };
   }
 
   const codigo = sessao.ehOnline ? codigoReuniaoMeet(link) : null;
@@ -410,7 +430,7 @@ export function planejarAvisoSala(p: {
       parametros: [primeiroNome(sessao.nome)],
       sufixoBotaoUrl: codigo,
       // Corpo do modelo (o que a paciente vê), mais o link do botão.
-      texto: `${modelos.corpo} Toque no botão abaixo para entrar na sessão.\n[botão Entrar na sessão: ${link}]`,
+      texto: `${modelos.corpoComLink}\n[botão ${modelos.botao}: ${link}]`,
       semLink: false,
     };
   }

@@ -142,8 +142,9 @@ describe("planejarAvisoGravacao", () => {
     expect(plano.parametros).toEqual(["Ana", "7/12", "15/12"]);
     expect(plano.sufixoBotaoUrl).toBe(PASTA);
     expect(plano.texto).toBe(
-      "Olá, Ana! 😊\nA gravação da sua sessão 7/12, do dia 15/12, já está disponível na sua pasta.\n" +
-        "É só tocar no botão abaixo para acessar.\nQualquer dúvida, é só chamar por aqui.\n" +
+      // Igual ao corpo enviado à Meta (em análise), inclusive o espaço antes da quebra.
+      "Olá, Ana! 😊\n\nA gravação da sua sessão 7/12, do dia 15/12, já está disponível na sua pasta.\n" +
+        "É só clicar no botão abaixo para acessar. \n👇🏻👇🏻👇🏻\n" +
         `[botão Acessar minha pasta: https://drive.google.com/drive/folders/${PASTA}]`
     );
   });

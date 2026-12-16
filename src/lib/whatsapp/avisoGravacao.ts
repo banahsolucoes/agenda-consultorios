@@ -13,8 +13,10 @@ import { ehNumeroTesteLead } from "@/lib/whatsapp/canal";
 // "de Avaliação", {{3}} "15/12". Botão URL dinâmica "Acessar minha pasta" →
 // https://drive.google.com/drive/folders/{{1}} ({{1}} = id da pasta).
 export const TEMPLATE_AVISO_GRAVACAO = "aviso_gravacao_disponivel";
+// Igual ao corpo enviado à Meta (em análise), para o histórico gravar o que a
+// paciente vê; inclusive o espaço antes da última quebra.
 export const TEXTO_MODELO_AVISO_GRAVACAO =
-  "Olá, {{1}}! 😊\nA gravação da sua sessão {{2}}, do dia {{3}}, já está disponível na sua pasta.\nÉ só tocar no botão abaixo para acessar.\nQualquer dúvida, é só chamar por aqui.";
+  "Olá, {{1}}! 😊\n\nA gravação da sua sessão {{2}}, do dia {{3}}, já está disponível na sua pasta.\nÉ só clicar no botão abaixo para acessar. \n👇🏻👇🏻👇🏻";
 export const URL_PASTA_DRIVE = "https://drive.google.com/drive/folders/";
 
 // MensagemWhatsapp.tipo: saída automática (TIPOS_SAIDA_AUTOMATICA), nunca

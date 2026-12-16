@@ -22,6 +22,12 @@ export const TEMPLATE_LEMBRETE_30MIN_PRESENCIAL = "lembrete_sessao_presencial";
 // WHATSAPP_LEMBRETE_30MIN_MODELO_LINK = "true" e um linkMeet no padrão.
 export const TEMPLATE_LEMBRETE_30MIN_ONLINE_LINK = "lembrete_sessao_online_link";
 export const PREFIXO_LINK_MEET = "https://meet.google.com/";
+// _v2: mesmo corpo, linha do botão no fim (mesmos botões). Cada um só com a
+// sua variável = "true" (ausente = modelo atual, até a Meta aprovar).
+export const TEMPLATE_LEMBRETE_30MIN_ONLINE_LINK_V2 = "lembrete_sessao_online_link_v2";
+export const TEMPLATE_LEMBRETE_30MIN_PRESENCIAL_V2 = "lembrete_sessao_presencial_v2";
+export const LINHA_BOTAO_ACESSAR = "👇 Toque no botão abaixo para acessar.";
+export const LINHA_BOTAO_COMO_CHEGAR = "👇 Toque no botão abaixo para ver como chegar.";
 
 // Link do endereço, só na versão em mensagem livre do presencial. No modelo
 // aprovado ele já vem no botão URL estático.
@@ -66,6 +72,16 @@ export function flagsLembrete30min(env: Record<string, string | undefined>): {
 // desligado até a Meta aprovar lembrete_sessao_online_link.
 export function modeloLinkLembrete30minAtivo(env: Record<string, string | undefined>): boolean {
   return env.WHATSAPP_LEMBRETE_30MIN_MODELO_LINK === "true";
+}
+
+export function modelosV2Lembrete30min(env: Record<string, string | undefined>): {
+  onlineLinkV2: boolean;
+  presencialV2: boolean;
+} {
+  return {
+    onlineLinkV2: env.WHATSAPP_LEMBRETE_30MIN_ONLINE_LINK_V2_ATIVO === "true",
+    presencialV2: env.WHATSAPP_LEMBRETE_30MIN_PRESENCIAL_V2_ATIVO === "true",
+  };
 }
 
 // Código da reunião de um link https://meet.google.com/<código> (sem query
@@ -160,8 +176,10 @@ export function textoLembrete30min(
 }
 
 // Texto do modelo lembrete_sessao_online_link (com a linha do botão).
-export function textoLembrete30minModeloLink(primeiroNome: string, hora: string): string {
-  return TEXTO_ONLINE_MODELO_LINK.replace("{{1}}", primeiroNome).replace("{{2}}", hora);
+// v2: o texto online com a linha do botão no fim.
+export function textoLembrete30minModeloLink(primeiroNome: string, hora: string, v2 = false): string {
+  const corpo = v2 ? `${TEXTO_ONLINE}\n\n${LINHA_BOTAO_ACESSAR}` : TEXTO_ONLINE_MODELO_LINK;
+  return corpo.replace("{{1}}", primeiroNome).replace("{{2}}", hora);
 }
 
 export type PlanoEnvioLembrete30min =
@@ -188,8 +206,10 @@ export function planejarEnvioLembrete30min(params: {
   agora: Date;
   linkMeet?: string | null;
   modeloLinkAtivo?: boolean;
+  modelosV2?: { onlineLinkV2: boolean; presencialV2: boolean };
 }): PlanoEnvioLembrete30min {
   const { modalidade, primeiroNome, hora, janelaAbertaAte, agora, linkMeet, modeloLinkAtivo } = params;
+  const v2 = params.modelosV2 ?? { onlineLinkV2: false, presencialV2: false };
   if (janelaAbertaAte && janelaAbertaAte.getTime() > agora.getTime()) {
     return { tipo: "livre", texto: textoLembrete30min(modalidade, primeiroNome, hora, true, linkMeet) };
   }
@@ -197,10 +217,18 @@ export function planejarEnvioLembrete30min(params: {
   if (codigoMeet) {
     return {
       tipo: "template",
-      nomeTemplate: TEMPLATE_LEMBRETE_30MIN_ONLINE_LINK,
+      nomeTemplate: v2.onlineLinkV2 ? TEMPLATE_LEMBRETE_30MIN_ONLINE_LINK_V2 : TEMPLATE_LEMBRETE_30MIN_ONLINE_LINK,
       parametros: [primeiroNome, hora],
-      texto: textoLembrete30minModeloLink(primeiroNome, hora),
+      texto: textoLembrete30minModeloLink(primeiroNome, hora, v2.onlineLinkV2),
       sufixoBotaoUrl: codigoMeet,
+    };
+  }
+  if (modalidade === "PRESENCIAL" && v2.presencialV2) {
+    return {
+      tipo: "template",
+      nomeTemplate: TEMPLATE_LEMBRETE_30MIN_PRESENCIAL_V2,
+      parametros: [primeiroNome, hora],
+      texto: `${textoLembrete30min(modalidade, primeiroNome, hora, false)}\n\n${LINHA_BOTAO_COMO_CHEGAR}`,
     };
   }
   return {

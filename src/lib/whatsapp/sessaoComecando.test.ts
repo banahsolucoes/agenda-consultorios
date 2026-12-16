@@ -6,6 +6,7 @@ import {
   TEMPLATE_SESSAO_COMECANDO,
   TIPO_MENSAGEM_SESSAO_COMECANDO,
   janelaSessaoComecando,
+  modeloSessaoComecandoV2Ativo,
   motivoPularSessaoComecando,
   planejarSessaoComecando,
   sessaoComecandoAtivo,
@@ -79,7 +80,7 @@ describe("plano de envio", () => {
       parametros: ["Ana"],
       sufixoBotaoUrl: "abc-defg-hij",
       texto:
-        "Olá, Ana! Sua sessão já vai começar. Clique abaixo e aguarde a liberação para entrar na sala.\n[botão Entrar na sessão: https://meet.google.com/abc-defg-hij?authuser=0]",
+        "*Sessão da Fono Pâmela Rachid*\nOlá, Ana! ✨ Sua sessão com a Dra. Pâmela já vai começar. Clique abaixo e aguarde a liberação para entrar na sala. Até já! 💜\n[botão Acessar a Sessão: https://meet.google.com/abc-defg-hij?authuser=0]",
     });
   });
 });
@@ -94,5 +95,19 @@ describe("regras gerais", () => {
     expect(houveMensagemHumanaRecente([aviso], agora)).toBe(false);
     const ia = { direcao: "saida", respondidaPorIa: true, tipo: "livre", criadoEm: min(-30) };
     expect(handoffPendente("aguardando_humano", [ia, aviso])).toBe(true);
+  });
+});
+
+describe("sessao_comecando_v2", () => {
+  it("flag desligada por padrão; ligada → _v2, mesmo cabeçalho e botão, linha do botão no fim", () => {
+    expect(modeloSessaoComecandoV2Ativo({})).toBe(false);
+    expect(modeloSessaoComecandoV2Ativo({ WHATSAPP_SESSAO_COMECANDO_V2_ATIVO: "true" })).toBe(true);
+    expect(planejarSessaoComecando("Ana", "https://meet.google.com/abc-defg-hij", true)).toEqual({
+      nomeTemplate: "sessao_comecando_v2",
+      parametros: ["Ana"],
+      sufixoBotaoUrl: "abc-defg-hij",
+      texto:
+        "*Sessão da Fono Pâmela Rachid*\nOlá, Ana! ✨ Sua sessão com a Dra. Pâmela já vai começar. Aguarde a liberação para entrar na sala. Até já! 💜\n\n👇 Toque no botão abaixo para acessar.\n[botão Acessar a Sessão: https://meet.google.com/abc-defg-hij]",
+    });
   });
 });

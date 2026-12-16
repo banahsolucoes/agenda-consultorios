@@ -11,6 +11,7 @@ import {
   janelaLembrete30min,
   modalidadeSessao,
   motivoInelegivelLembrete30min,
+  modelosV2Lembrete30min,
   planejarEnvioLembrete30min,
   textoLembrete30min,
   type AgendamentoLembrete30min,
@@ -260,5 +261,48 @@ describe("link do Meet (sessão online)", () => {
       modeloLinkAtivo: true,
     });
     expect(presencial).toMatchObject({ tipo: "template", nomeTemplate: "lembrete_sessao_presencial" });
+  });
+});
+
+describe("lembrete de 30 min: modelos _v2", () => {
+  const agoraV2 = new Date("2026-12-16T17:00:00Z");
+  const base = { primeiroNome: "Ana", hora: "14:30", agora: agoraV2, janelaAbertaAte: null };
+  const link = "https://meet.google.com/abc-defg-hij";
+
+  it("variáveis desligadas por padrão", () => {
+    expect(modelosV2Lembrete30min({})).toEqual({ onlineLinkV2: false, presencialV2: false });
+    expect(
+      modelosV2Lembrete30min({
+        WHATSAPP_LEMBRETE_30MIN_ONLINE_LINK_V2_ATIVO: "true",
+        WHATSAPP_LEMBRETE_30MIN_PRESENCIAL_V2_ATIVO: "true",
+      })
+    ).toEqual({ onlineLinkV2: true, presencialV2: true });
+  });
+
+  it("online com link e v2 → lembrete_sessao_online_link_v2, linha do botão no fim (sem a do meio)", () => {
+    const plano = planejarEnvioLembrete30min({
+      ...base,
+      modalidade: "ONLINE",
+      linkMeet: link,
+      modeloLinkAtivo: true,
+      modelosV2: { onlineLinkV2: true, presencialV2: false },
+    });
+    expect(plano).toMatchObject({ tipo: "template", nomeTemplate: "lembrete_sessao_online_link_v2", sufixoBotaoUrl: "abc-defg-hij" });
+    expect(plano.texto.endsWith("Tenha uma excelente sessão! ✨\n\n👇 Toque no botão abaixo para acessar.")).toBe(true);
+    expect(plano.texto).not.toContain("é só tocar no botão abaixo para entrar");
+    // Sem a v2: o modelo atual.
+    const atual = planejarEnvioLembrete30min({ ...base, modalidade: "ONLINE", linkMeet: link, modeloLinkAtivo: true });
+    expect(atual).toMatchObject({ nomeTemplate: "lembrete_sessao_online_link" });
+  });
+
+  it("presencial com v2 → lembrete_sessao_presencial_v2 com \"ver como chegar\"; sem v2 → atual", () => {
+    const plano = planejarEnvioLembrete30min({ ...base, modalidade: "PRESENCIAL", modelosV2: { onlineLinkV2: false, presencialV2: true } });
+    expect(plano).toMatchObject({ tipo: "template", nomeTemplate: "lembrete_sessao_presencial_v2", parametros: ["Ana", "14:30"] });
+    expect(plano.texto.endsWith("Tenha uma excelente sessão! ✨\n\n👇 Toque no botão abaixo para ver como chegar.")).toBe(true);
+    expect(planejarEnvioLembrete30min({ ...base, modalidade: "PRESENCIAL" })).toMatchObject({ nomeTemplate: "lembrete_sessao_presencial" });
+    // A v2 do presencial não muda o online sem link.
+    expect(planejarEnvioLembrete30min({ ...base, modalidade: "ONLINE", modelosV2: { onlineLinkV2: true, presencialV2: true } })).toMatchObject({
+      nomeTemplate: "lembrete_sessao_online",
+    });
   });
 });

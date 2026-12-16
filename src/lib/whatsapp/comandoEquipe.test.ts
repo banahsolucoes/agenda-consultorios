@@ -304,6 +304,9 @@ describe("aviso à paciente", () => {
       template: TEMPLATE_AVISO_SALA,
       parametros: ["Ana"],
       sufixoBotaoUrl: "abc-defg-hij",
+      // Histórico igual ao corpo aprovado na Meta.
+      texto:
+        "Olá, Ana! A Dra. Pâmela já está na sala te esperando 😊.\n\nToque no botão abaixo para entrar na sessão.\n[botão Entrar na Sessão: https://meet.google.com/abc-defg-hij]",
     });
     expect(planejarAvisoSala({ sessao: sessao("a", "Ana", 0, { linkMeet: "https://zoom.us/x" }), janelaAberta: false, modeloAtivo: true })).toMatchObject({
       via: "modelo",
@@ -343,7 +346,8 @@ describe("aviso à paciente", () => {
         template: TEMPLATE_AVISO_SALA_V2,
         parametros: ["Ana"],
         sufixoBotaoUrl: "abc-defg-hij",
-        texto: expect.stringContaining("Olá, Ana! A Dra. já está na sala te esperando 😊 Toque no botão abaixo"),
+        texto:
+          "Olá, Ana! A Dra. já está na sala te esperando 😊\n\n👇 Toque no botão abaixo para acessar.\n[botão Entrar na sessão: https://meet.google.com/abc-defg-hij]",
       });
       expect(
         planejarAvisoSala({ sessao: sessao("a", "Ana", 0, { ehOnline: false }), janelaAberta: false, modeloAtivo: true, modeloV2Ativo: true, pedidoDaPamela })
