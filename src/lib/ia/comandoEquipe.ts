@@ -26,11 +26,26 @@ import {
   AVISO_REPETIDO_MS,
   ESTADO_COMANDO_PENDENTE,
   INTERPRETACAO_SCHEMA,
+  LOG_AVISO_ATRASO,
   LOG_AVISO_SALA,
   LOG_COMANDO_NAO_ENTENDIDO,
   LOG_COMANDO_PERGUNTA,
+  TEXTO_ATRASO_NINGUEM_AVISADO,
+  TIPO_MENSAGEM_AVISO_ATRASO,
   TIPO_MENSAGEM_AVISO_SALA,
   TIPO_MENSAGEM_COMANDO_EQUIPE,
+  VALIDADE_PERGUNTA_ATRASO_MS,
+  avisoAtrasoModeloAtivo,
+  decidirAvisoAtraso,
+  decidirInformeAtraso,
+  decidirRespostaAtraso,
+  minutosDoTexto,
+  nomeProfissional,
+  planejarAvisoAtraso,
+  respostaSimNao,
+  textoConfirmacaoAtraso,
+  textoPerguntaTempoAtraso,
+  type DecisaoAtraso,
   avisoSalaModeloAtivo,
   avisoSalaV2Ativo,
   decidirComando,
@@ -128,7 +143,23 @@ export async function carregarSessoesDeHoje(clinicaId: string, agora: Date): Pro
     }));
 }
 
-async function carregarPergunta(conversaId: string): Promise<{ criadoEm: Date; candidatos: string[] } | null> {
+// Pergunta pendente gravada no log WHATSAPP_COMANDO_PERGUNTA. acao ausente =
+// aviso de sala; "AVISAR_ATRASO" leva o tempo e a etapa, e vale só 15 min:
+//   lista    — "Qual paciente devo avisar?" (número ou nome);
+//   sugestao — "A próxima é Ciclana… Devo enviar o aviso para Ciclana?" ou
+//              "quer que eu avise a próxima paciente, Ciclana (11h15)?" (sim/não/outro nome);
+//   tempo    — "Quantos minutos de atraso…?" (sessão já escolhida).
+type EtapaAtraso = "lista" | "sugestao" | "tempo";
+interface PerguntaPendente {
+  criadoEm: Date;
+  candidatos: string[];
+  validadeMs?: number;
+  acao: "AVISAR_NA_SALA" | "AVISAR_ATRASO";
+  atrasoMin: number | null;
+  etapa: EtapaAtraso;
+}
+
+async function carregarPergunta(conversaId: string): Promise<PerguntaPendente | null> {
   const log = await prisma.logAuditoria.findFirst({
     where: { acao: LOG_COMANDO_PERGUNTA, detalhe: { contains: conversaId } },
     orderBy: { criadoEm: "desc" },
@@ -136,17 +167,31 @@ async function carregarPergunta(conversaId: string): Promise<{ criadoEm: Date; c
   });
   if (!log?.detalhe) return null;
   try {
-    const dado = JSON.parse(log.detalhe) as { conversaId?: string; candidatos?: unknown };
+    const dado = JSON.parse(log.detalhe) as { conversaId?: string; candidatos?: unknown; acao?: unknown; atrasoMin?: unknown; etapa?: unknown };
     if (dado.conversaId !== conversaId || !Array.isArray(dado.candidatos)) return null;
-    return { criadoEm: log.criadoEm, candidatos: dado.candidatos.filter((c): c is string => typeof c === "string") };
+    const atraso = dado.acao === "AVISAR_ATRASO";
+    return {
+      criadoEm: log.criadoEm,
+      candidatos: dado.candidatos.filter((c): c is string => typeof c === "string"),
+      validadeMs: atraso ? VALIDADE_PERGUNTA_ATRASO_MS : undefined,
+      acao: atraso ? "AVISAR_ATRASO" : "AVISAR_NA_SALA",
+      atrasoMin: atraso && typeof dado.atrasoMin === "number" ? dado.atrasoMin : null,
+      etapa: dado.etapa === "sugestao" || dado.etapa === "tempo" ? dado.etapa : "lista",
+    };
   } catch {
     return null;
   }
 }
 
-function blocoSituacao(pendentes: SessaoCandidata[] | null, agora: Date): string {
+function blocoSituacao(pendentes: SessaoCandidata[] | null, agora: Date, etapa: EtapaAtraso | null = null): string {
   const linhas = ["## Situação", blocoCalendario(agora)];
   if (!pendentes) return [...linhas, "- Pergunta pendente: não"].join("\n");
+  if (etapa === "tempo") {
+    return [...linhas, `- Pergunta pendente: sim ("Quantos minutos de atraso devo dizer para ${pendentes[0].nome}?")`].join("\n");
+  }
+  if (etapa === "sugestao") {
+    return [...linhas, `- Pergunta pendente: sim ("Devo enviar o aviso de atraso para ${pendentes[0].nome}?"), com 1 opção:`, `  1) ${pendentes[0].nome}`].join("\n");
+  }
   return [
     ...linhas,
     `- Pergunta pendente: sim ("qual paciente devo avisar?"), com ${pendentes.length} opções:`,
@@ -157,7 +202,8 @@ function blocoSituacao(pendentes: SessaoCandidata[] | null, agora: Date): string
 async function interpretar(
   conversaId: string,
   pendentes: SessaoCandidata[] | null,
-  agora: Date
+  agora: Date,
+  etapa: EtapaAtraso | null = null
 ): Promise<InterpretacaoComando | "falha"> {
   const prompt = carregarPrompt();
   if (!prompt) return "falha";
@@ -176,7 +222,7 @@ async function interpretar(
     const response = await client.messages.create({
       model: MODELO,
       max_tokens: 256,
-      system: `${prompt}\n\n${blocoSituacao(pendentes, agora)}`,
+      system: `${prompt}\n\n${blocoSituacao(pendentes, agora, etapa)}`,
       output_config: { format: { type: "json_schema", schema: INTERPRETACAO_SCHEMA } },
       messages: turnos,
     });
@@ -204,7 +250,80 @@ async function processar(params: ComandoEquipeParams): Promise<void> {
   if (!ultimaEntrada || ultimaEntrada.id !== mensagemId || !ehTextoComandoEquipe(ultimaEntrada)) return;
 
   const hoje = await carregarSessoesDeHoje(clinicaId, agora);
-  const pendentes = pendentesDaPergunta({ estado: conversa.estado, pergunta: await carregarPergunta(conversaId), agora, hoje });
+  const pergunta = await carregarPergunta(conversaId);
+  const pendentes = pendentesDaPergunta({ estado: conversa.estado, pergunta, agora, hoje });
+  const perguntaAtraso = pendentes && pergunta?.acao === "AVISAR_ATRASO" ? pergunta : null;
+  const profissional = nomeProfissional(telefoneEquipe);
+  const responder = (texto: string) => responderEquipe({ conversaId, telefoneEquipe, canal, texto });
+  const definirEstado = (estado: string) =>
+    prisma.conversaWhatsapp.update({ where: { id: conversaId }, data: { estado } });
+
+  const gravarPerguntaAtraso = async (texto: string, candidatos: SessaoCandidata[], etapa: EtapaAtraso, atrasoMin: number | null) => {
+    await definirEstado(ESTADO_COMANDO_PENDENTE);
+    await registrarLog(
+      clinicaId,
+      null,
+      LOG_COMANDO_PERGUNTA,
+      JSON.stringify({ conversaId, pedido: ultimaEntrada.texto, candidatos: candidatos.map((s) => s.id), acao: "AVISAR_ATRASO", atrasoMin, etapa })
+    );
+    await responder(texto);
+  };
+
+  // Aviso de atraso (§10.32): grava a pergunta, avisa ou só responde. Sem o
+  // tempo, pergunta "quantos minutos?" antes de enviar (o novo horário
+  // depende dele).
+  const tratarAtraso = async (decisao: DecisaoAtraso, atrasoMin: number | null) => {
+    console.log("[comando equipe] aviso de atraso", { conversaId, decisao: decisao.tipo, atrasoMin });
+    if (decisao.tipo === "SILENCIO") {
+      await definirEstado("aberta");
+      await registrarLog(clinicaId, null, LOG_COMANDO_NAO_ENTENDIDO, `Informe de atraso sem sessão próxima, sem resposta: "${ultimaEntrada.texto}"`);
+      return;
+    }
+    if (decisao.tipo === "PERGUNTAR") {
+      await gravarPerguntaAtraso(decisao.texto, decisao.candidatos, decisao.sugestao ? "sugestao" : "lista", atrasoMin);
+      return;
+    }
+    if (decisao.tipo === "RESPONDER") {
+      await definirEstado("aberta");
+      await registrarLog(clinicaId, null, LOG_AVISO_ATRASO, `Nada enviado. Pedido: "${ultimaEntrada.texto}" | Resposta: "${decisao.texto}"`);
+      await responder(decisao.texto);
+      return;
+    }
+    if (atrasoMin === null) {
+      await gravarPerguntaAtraso(textoPerguntaTempoAtraso(decisao.sessao.nome, profissional), [decisao.sessao], "tempo", null);
+      return;
+    }
+    await definirEstado("aberta");
+    await responder(await avisarAtraso({ clinicaId, canal, sessao: decisao.sessao, atrasoMin, pedido: ultimaEntrada.texto, agora }));
+  };
+
+  // Resposta "sim"/"não" (ou os minutos) à pergunta do atraso: sem IA.
+  if (perguntaAtraso && pendentes) {
+    const resposta = respostaSimNao(ultimaEntrada.texto ?? "");
+    const minutos = perguntaAtraso.etapa === "tempo" ? minutosDoTexto(ultimaEntrada.texto ?? "") : null;
+    if (minutos !== null) {
+      const sessao = pendentes[0];
+      await tratarAtraso(
+        sessao?.id ? { tipo: "ENVIAR", sessao } : { tipo: "RESPONDER", texto: "Essa sessão saiu da agenda. Não enviei nada." },
+        minutos
+      );
+      return;
+    }
+    if (resposta === "NAO") {
+      await definirEstado("aberta");
+      await registrarLog(clinicaId, null, LOG_AVISO_ATRASO, `Nada enviado: a profissional respondeu "${ultimaEntrada.texto}" à pergunta.`);
+      await responder(TEXTO_ATRASO_NINGUEM_AVISADO);
+      return;
+    }
+    if (resposta === "SIM" && perguntaAtraso.etapa === "sugestao") {
+      const sugerida = pendentes[0];
+      await tratarAtraso(
+        sugerida?.id ? { tipo: "ENVIAR", sessao: sugerida } : { tipo: "RESPONDER", texto: "Essa sessão saiu da agenda. Não enviei nada." },
+        perguntaAtraso.atrasoMin
+      );
+      return;
+    }
+  }
 
   // Conversa normal (sem falar de sala, entrar, esperar, chamar, avisar, nem
   // de agenda, sessão, paciente, pacote, confirmação) não vai para a IA:
@@ -214,10 +333,7 @@ async function processar(params: ComandoEquipeParams): Promise<void> {
     return;
   }
 
-  const interpretacao = await interpretar(conversaId, pendentes, agora);
-  const responder = (texto: string) => responderEquipe({ conversaId, telefoneEquipe, canal, texto });
-  const definirEstado = (estado: string) =>
-    prisma.conversaWhatsapp.update({ where: { id: conversaId }, data: { estado } });
+  const interpretacao = await interpretar(conversaId, pendentes, agora, perguntaAtraso?.etapa ?? null);
 
   if (interpretacao === "falha") {
     await responder(TEXTO_FALHA_IA);
@@ -261,6 +377,31 @@ async function processar(params: ComandoEquipeParams): Promise<void> {
         avisos.length === 0 ? "não enviado (WHATSAPP_TELEFONE_NOTIFICACAO_HUMANO vazio)" : avisos.every((a) => a.sucesso) ? "enviado" : "falhou"
       }`
     );
+    return;
+  }
+
+  // Pergunta "quantos minutos?" pendente e a IA leu o tempo sem nome novo:
+  // vale a sessão já escolhida.
+  if (
+    interpretacao.acao === "AVISAR_ATRASO" &&
+    perguntaAtraso?.etapa === "tempo" &&
+    pendentes?.[0]?.id &&
+    !interpretacao.paciente &&
+    interpretacao.atrasoMin
+  ) {
+    await tratarAtraso({ tipo: "ENVIAR", sessao: pendentes[0] }, interpretacao.atrasoMin);
+    return;
+  }
+  if (interpretacao.acao === "INFORMAR_ATRASO") {
+    await tratarAtraso(decidirInformeAtraso({ agora, hoje, profissional }), interpretacao.atrasoMin ?? null);
+    return;
+  }
+  if (interpretacao.acao === "AVISAR_ATRASO") {
+    await tratarAtraso(decidirAvisoAtraso({ paciente: interpretacao.paciente, agora, hoje, profissional }), interpretacao.atrasoMin ?? null);
+    return;
+  }
+  if (interpretacao.acao === "ESCOLHER_PACIENTE" && perguntaAtraso && perguntaAtraso.etapa !== "tempo" && pendentes) {
+    await tratarAtraso(decidirRespostaAtraso({ interpretacao, pendentes, agora, hoje, profissional }), perguntaAtraso.atrasoMin);
     return;
   }
 
@@ -318,11 +459,7 @@ async function avisarPaciente(p: {
     return `Já avisei ${sessao.nome} há ${min} min. Não enviei de novo.`;
   }
 
-  const conversas = await prisma.conversaWhatsapp.findMany({
-    where: { clinicaId, canalWhatsAppId: canal.canalId, janelaAbertaAte: { gt: agora } },
-    select: { id: true, telefone: true, janelaAbertaAte: true, modo: true },
-  });
-  const conversaAberta = conversaJanelaAberta(telefone, conversas, agora);
+  const conversaAberta = await conversaAbertaDaPaciente(clinicaId, canal, telefone, agora);
   const plano = planejarAvisoSala({
     sessao,
     janelaAberta: Boolean(conversaAberta),
@@ -369,6 +506,72 @@ async function avisarPaciente(p: {
   );
   console.log("[comando equipe] aviso de sala enviado", { agendamentoId: sessao.id, via: plano.via });
   return textoConfirmacaoEquipe(sessao.nome, plano);
+}
+
+// Avisa a paciente do atraso da Dra. e devolve o texto da resposta à equipe.
+// Saída automática (TIPOS_SAIDA_AUTOMATICA): não conta como humano (regra
+// das 24h) e não cala a IA paciente.
+async function avisarAtraso(p: {
+  clinicaId: string;
+  canal: CanalLead;
+  sessao: SessaoCandidata;
+  atrasoMin: number;
+  pedido: string;
+  agora: Date;
+}): Promise<string> {
+  const { clinicaId, canal, sessao, agora } = p;
+  const telefone = sessao.telefone!;
+  const conversaAberta = await conversaAbertaDaPaciente(clinicaId, canal, telefone, agora);
+  const plano = planejarAvisoAtraso({
+    sessao,
+    atrasoMin: p.atrasoMin,
+    janelaAberta: Boolean(conversaAberta),
+    modeloAtivo: avisoAtrasoModeloAtivo(),
+  });
+
+  if (plano.via === "nao_enviar") {
+    await registrarLog(clinicaId, null, LOG_AVISO_ATRASO, `NÃO enviado para ${sessao.nome} (sessão ${sessao.id}): ${plano.motivo}. Pedido: "${p.pedido}"`);
+    return plano.respostaEquipe;
+  }
+
+  const resultado =
+    plano.via === "livre"
+      ? await enviarMensagemLivre(telefone, plano.texto, canal)
+      : await enviarTemplateCorpo(telefone, plano.template, plano.parametros, canal);
+  if (!resultado.sucesso) {
+    await registrarLog(clinicaId, null, LOG_AVISO_ATRASO, `FALHA ao avisar ${sessao.nome} (sessão ${sessao.id}): ${resultado.erro}`);
+    return `Não consegui avisar ${sessao.nome}: ${resultado.erro ?? "falha no envio"}.`;
+  }
+
+  try {
+    await gravarSaidaNaConversaDoPaciente({
+      clinicaId,
+      canalWhatsAppId: canal.canalId,
+      pacienteId: sessao.pacienteId ?? null,
+      telefones: [conversaAberta?.modo === "LEAD" ? conversaAberta.telefone : null, resultado.waId ?? null, telefone],
+      texto: plano.texto,
+      tipo: TIPO_MENSAGEM_AVISO_ATRASO,
+      wamid: resultado.wamid ?? null,
+      agendamentoId: sessao.id,
+    });
+  } catch (erro) {
+    console.error("[comando equipe] aviso de atraso enviado, mas falhou ao gravar no histórico", { agendamentoId: sessao.id, erro: mensagemDeErro(erro) });
+  }
+  await registrarLog(
+    clinicaId,
+    null,
+    LOG_AVISO_ATRASO,
+    `Aviso de atraso enviado para ${sessao.nome} (sessão ${sessao.id}, ${plano.via === "livre" ? "texto livre" : `modelo ${plano.template}`}). Pedido: "${p.pedido}"`
+  );
+  return textoConfirmacaoAtraso(sessao.nome);
+}
+
+async function conversaAbertaDaPaciente(clinicaId: string, canal: CanalLead, telefone: string, agora: Date) {
+  const conversas = await prisma.conversaWhatsapp.findMany({
+    where: { clinicaId, canalWhatsAppId: canal.canalId, janelaAbertaAte: { gt: agora } },
+    select: { id: true, telefone: true, janelaAbertaAte: true, modo: true },
+  });
+  return conversaJanelaAberta(telefone, conversas, agora);
 }
 
 // Resposta à equipe: a janela do número da equipe está aberta (acabou de

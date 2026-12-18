@@ -47,7 +47,22 @@ const comandos: [string, string | null][] = [
   ["já estou na sala", null],
   ["avise a paciente que estou na sala", null],
 ];
-const naoComandos = ["bom dia", "obrigada", "ok", "kkk", "vou almoçar", "a sala 2 está livre amanhã?", "vou entrar no banho e já volto", "hoje tô exausta"];
+// [texto, paciente, atrasoMin]
+const atrasos: [string, string | null, number | null][] = [
+  ["Avise a Paula, por favor, que estou atrasada 10 minutos", "Paula", 10],
+  ["avisa a próxima que vou atrasar uns 15 min", null, 15],
+  ["diz pra Paula que atraso 10", "Paula", 10],
+  ["fala pra paciente que vou me atrasar meia hora", null, 30],
+  ["avisa a Ana que vou atrasar", "Ana", null],
+];
+// [texto, atrasoMin]
+const informesAtraso: [string, number | null][] = [
+  ["estou atrasada 10 min", 10],
+  ["tô atrasada", null],
+  ["vou atrasar uns 15 minutos", 15],
+  ["peguei trânsito, vou me atrasar meia hora", 30],
+];
+const naoComandos = ["vou atrasar pro almoço", "Bom dia, Israel!", "bom dia", "obrigada", "ok", "kkk", "vou almoçar", "a sala 2 está livre amanhã?", "vou entrar no banho e já volto", "hoje tô exausta"];
 
 // [texto, consulta, paciente, data]
 const consultas: [string, string, string | null, string | null][] = [
@@ -70,6 +85,12 @@ describe.skipIf(!ativo)("prompt comandos-equipe (IA real)", () => {
     const i = await classificar(texto);
     expect(i.acao).toBe("AVISAR_NA_SALA");
     expect(i.paciente).toBe(nome);
+  }, 30_000);
+  it.concurrent.each(atrasos)("atraso: %s", async (texto, paciente, atrasoMin) => {
+    expect(await classificar(texto)).toMatchObject({ acao: "AVISAR_ATRASO", paciente, atrasoMin });
+  }, 30_000);
+  it.concurrent.each(informesAtraso)("informe de atraso: %s", async (texto, atrasoMin) => {
+    expect(await classificar(texto)).toMatchObject({ acao: "INFORMAR_ATRASO", atrasoMin });
   }, 30_000);
   it.concurrent.each(naoComandos)("não é comando: %s", async (texto) => {
     expect((await classificar(texto)).acao).toBe("NAO_ENTENDI");

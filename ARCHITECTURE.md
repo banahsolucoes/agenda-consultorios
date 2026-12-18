@@ -843,6 +843,8 @@ Quem lê o banco e escreve a resposta é o código: `responderConsultaEquipe` (`
 - **Filtro antes da IA** ampliado: `podeSerPedidoDeAviso` **ou** `podeSerConsultaOuPedido` (próximo, quem, hoje, amanhã, dias da semana, horário, sessão, paciente, pacote, agenda, link, online, presencial, confirm-, desmarc-, remarc-, cancel-, marca, quantos, quando, validade, avaliação). "ok", "kkk", "obrigada", "vou almoçar", áudio, foto e figurinha continuam em silêncio sem IA; texto que passa no filtro e a IA diz NAO_ENTENDI também fica sem resposta.
 - **Regra das 24h não vale para a equipe**: a conversa EQUIPE nunca passa a `aguardando_humano` por eco do celular (`processarEcosCoexistencia` pula `estadoAposEcoHumano` quando `modoEco === MODO_EQUIPE`), e `processarComandoEquipe` não consulta humano recente nem estado (exceto a pergunta pendente). Pacientes e leads não chegam aqui: só números de `WHATSAPP_NUMEROS_EQUIPE` entram em `processarMensagensEquipe`.
 
+**Aviso de atraso (2026-12-18)**: ação `AVISAR_ATRASO`, ver §10.32. O exemplo "avise que estou na sala e que vou atrasar 10 min" saiu de `PEDIDO_ACAO` no prompt.
+
 **Testes**: `src/lib/whatsapp/comandoEquipe.test.ts`, `src/lib/whatsapp/consultaEquipe.test.ts`, `src/lib/ia/comandoEquipe.test.ts`. Avaliação do prompt contra a IA real (fora do `npm test`, custa centavos; inclui consultas com datas relativas e pedidos de ação): `AVALIAR_IA=1 npx vitest run src/lib/ia/comandoEquipe.eval.test.ts`.
 
 ### 10.24 Zerar conversa de teste (2026-12-10)
@@ -1012,6 +1014,43 @@ O que mudou:
 Sem mudança (conferido): os textos fixos de modelos e mensagens automáticas não falam de si como consultório/clínica (`primeiro_contato_lead` diz "sou assistente da Dra. Pâmela Rachid"; o `_v2`, §10.30, "sou assistente da Fono Pâmela Rachid"). Ficam como estão, por não irem ao lead/paciente como fala da Daiane: títulos internos dos prompts ("modo LEAD (consultório Fono Pâmela Rachid)"), a seção "Informações do consultório" (endereço e dados do lugar), as instruções internas de passagem "para a equipe" (o prompt já proíbe citar a equipe à pessoa), o marcador interno `(conversa iniciada pela clínica)` de `montarHistorico` (só a IA vê), rótulos do inbox ("Consultório"), logs e erros de API, e o aviso à equipe "⚠️ Pedido da equipe pelo WhatsApp do consultório".
 
 **Testes**: `pacienteRegras.test.ts` ("prompts: identidade da Daiane"): nos dois prompts, a 1ª linha e a regra estão lá, as frases antigas sumiram, toda frase entre aspas com "Daiane"/"sou assistente" usa "assistente da Dra./Fono Pâmela Rachid" (ou o "atendimento automático da Dra. Pâmela Rachid"), e nenhuma fala de si com "do consultório/da clínica/da equipe" fora da própria regra; `responderWhatsapp.ts` sem "uma clínica"/"assistente da clínica".
+
+### 10.32 Aviso de atraso pela equipe — "avise a Paula que estou atrasada 10 minutos" (2026-12-18)
+
+Novo comando da equipe (§10.23), no mesmo fluxo (`processarComandoEquipe`, `src/lib/ia/comandoEquipe.ts`; regras puras em `src/lib/whatsapp/comandoEquipe.ts`).
+
+**Classificação**: a IA (`prompts/comandos-equipe.md`) ganhou a ação `AVISAR_ATRASO` com `paciente` (nome citado, ou null para "a próxima"/"a paciente") e `atrasoMin` (novo campo de `INTERPRETACAO_SCHEMA`: "10 minutos" → 10, "uns 15 min" → 15, "meia hora" → 30; null se não disse; fora de 1–180 vira null). Só com pedido de avisar/dizer/falar à paciente. Sem o pedido ("estou atrasada 10 min", "tô atrasada", "vou me atrasar meia hora") a IA devolve `INFORMAR_ATRASO` (+ `atrasoMin`): `decidirInformeAtraso` pega a próxima sessão (mesma regra do "sem nome" abaixo, só com telefone) e pergunta "Pâmela, quer que eu avise a próxima paciente, Ciclana (11h15)?" (etapa `sugestao`, mesmo fluxo sim/não/outro nome/15 min); sem sessão próxima → **silêncio** (log `WHATSAPP_COMANDO_NAO_ENTENDIDO`). Atraso que não é do atendimento ("vou atrasar pro almoço") é `NAO_ENTENDI`. O filtro antes da IA (`podeSerPedidoDeAviso`) passou de `atrasad\w*` para `atras\w*` ("atraso", "atrasar"). Cumprimento e conversa solta continuam em silêncio, sem IA.
+
+**Quem avisar** (`decidirAvisoAtraso`), entre as sessões de hoje AGENDADA/REAGENDADA, não arquivadas, com paciente. Sessão **próxima** = em andamento ou começando nas próximas 2 h (`JANELA_ATRASO_MIN = 120`):
+- Com nome: a paciente tem sessão próxima → avisa a mais próxima dela; duas pacientes diferentes com o nome → "Pâmela, há mais de uma paciente com "Paula" hoje. Qual paciente devo avisar?" + lista (nome — horário). Sem sessão próxima → diz o motivo e **sugere** a próxima sessão do dia: "Pâmela, Paula não tem sessão hoje. A próxima é Ciclana, às 11h15. Devo enviar o aviso para Ciclana?" / "Pâmela, a sessão de Paula é só às 17h. A próxima é…" (se a sessão dela já terminou: "Paula não tem mais sessão hoje."). Sem próxima para sugerir: "…Não tem nenhuma outra sessão nas próximas horas."
+- Sem nome: a próxima sessão do dia nas próximas 2 h, contando a que começou há até 20 min (`TOLERANCIA_ATRASO_MIN`; a que começou antes disso não é a que espera); duas no mesmo horário → pergunta qual; nenhuma → "Pâmela, não tem nenhuma sessão nas próximas horas."
+- Paciente sem telefone válido → "[nome] não tem telefone válido no cadastro. Não enviei nada."
+- **Frases neutras** (2026-12-18): não há gênero no cadastro, então nenhuma frase à profissional põe "a"/"o" antes do nome da paciente nem usa "avisá-la" (`comVocativo` recebe o texto com a 1ª letra minúscula e só a sobe quando não há vocativo, para não estragar frase que começa com o nome). As frases do aviso de sala (§10.23) já eram neutras ("Avisei Ana Souza ✅", "Não consegui avisar Ana Souza…").
+- **Vocativo**: as perguntas e o "nenhuma sessão" começam com o nome de quem pediu (`nomeProfissional`): número em `WHATSAPP_NUMERO_PAMELA` → "Pâmela", em `WHATSAPP_NUMERO_JUBA` (nova) → "Juba"; outro número → sem vocativo.
+
+**Tempo não informado**: não se calcula o novo horário. Escolhida a sessão, pergunta "Pâmela, quantos minutos de atraso devo dizer para Paula?" e só envia com a resposta.
+
+**Perguntas pendentes do atraso**: mesmo mecanismo da §10.23 (`estado "comando_pendente"` + log `WHATSAPP_COMANDO_PERGUNTA`), com `acao: "AVISAR_ATRASO"`, `atrasoMin` e `etapa` (`lista` | `sugestao` | `tempo`) no JSON; **expiram em 15 min** (`VALIDADE_PERGUNTA_ATRASO_MS`; as do aviso de sala seguem 30 min). Respostas:
+- "sim", "pode", "isso", "avisa", "pode avisar"… (só na `sugestao`) → avisa a sugerida; "não", "não precisa"… (qualquer etapa) → nada enviado, "Ok, não avisei ninguém." Decidido sem IA (`respostaSimNao`).
+- Na etapa `tempo`, "10", "uns 15", "meia hora", "1h30", "quinze" → `minutosDoTexto`, sem IA; senão a IA pode devolver `AVISAR_ATRASO` só com o tempo, que vale para a sessão já escolhida.
+- Outro nome ("não, avisa a Bia") ou número da opção → IA (`ESCOLHER_PACIENTE`) → `decidirRespostaAtraso`: opção/nome da lista → essa sessão; nome fora da lista → refaz a conferência com o nome novo.
+- Pergunta vencida: nada é enviado depois (a mensagem segue o fluxo normal; "sim" sozinho fica em silêncio).
+
+**Envio** (`planejarAvisoAtraso`), mesmo texto nos dois caminhos (corpo do modelo na Meta):
+
+> Olá, {{1}}! 😊
+>
+> A Dra. está com cerca de {{2}} de atraso. A sua sessão vai começar às {{3}}.
+>
+> Obrigada pela compreensão! 💜
+
+{{1}} primeiro nome; {{2}} `textoTempoAtraso` ("10 minutos", "1 hora e 30 minutos"); {{3}} início da sessão + atraso em SP (`novoHorarioAtraso`, "10h15"/"11h"). Janela da paciente aberta (`conversaJanelaAberta`) → texto livre. Fechada → modelo de Utilidade `aviso_atraso` (`enviarTemplateCorpo`, 3 parâmetros) só com `WHATSAPP_AVISO_ATRASO_MODELO_ATIVO=true` (padrão desligado); desligado → não envia e responde "A conversa com Paula está fechada, avise por ligação." Sem nome de profissional nem "consultório"/"equipe" (§10.31).
+
+**Depois do envio**: grava no histórico da paciente (conversa LEAD do canal, `gravarSaidaNaConversaDoPaciente`, `tipo "aviso_atraso"`, com `agendamentoId`), log `WHATSAPP_AVISO_ATRASO` (enviado, NÃO enviado, FALHA, ou "Nada enviado" com a resposta dada) e responde "Aviso enviado para Paula ✅" (primeiro nome). `aviso_atraso` está em `TIPOS_SAIDA_AUTOMATICA`: **não dispara a regra das 24h** (não conta como humano) e não cala a IA do lead/paciente. Diferente do aviso de sala, não há trava de repetição: um segundo pedido (ex.: "agora são 20 min") é enviado.
+
+Envs: `WHATSAPP_AVISO_ATRASO_MODELO_ATIVO`, `WHATSAPP_NUMERO_JUBA` (novas; ausentes = desligado / sem vocativo).
+
+**Testes**: `src/lib/whatsapp/comandoEquipe.test.ts` (blocos "aviso de atraso": filtro, tempo, texto, plano, vocativo, escolha com/sem nome, ambíguo, sem sessão, sessão longe, nenhuma próxima, sim/não, outro nome, expiração, regra das 24h) e `src/lib/ia/comandoEquipe.test.ts` (fluxo completo: com nome, sem nome, ambíguo + resposta, sugestão + sim/não/outro nome/expirada, tempo não informado + resposta, janela aberta, fechada com modelo ligado/desligado, cumprimento em silêncio). Avaliação da IA real: casos `atraso` em `comandoEquipe.eval.test.ts`.
 
 ### 10.3 Regras de negócio centrais
 
