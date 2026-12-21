@@ -17,6 +17,7 @@ import {
   TIPOS_SAIDA_AUTOMATICA,
   contarRespostasIa,
   esperaRespostaMs,
+  faixaDigitandoLeadMs,
   garantirEntregaOuPassagem,
   houveMensagemHumanaRecente,
   iaLeadHabilitada,
@@ -28,6 +29,7 @@ import {
   respostaAnteriorInterrompida,
   removerRepeticoesLead,
   saidaLeadSemEmojisAlegres,
+  ajustesBaloesLead,
   tempoDigitacaoMs,
   type SaidaLead,
 } from "@/lib/ia/leadRegras";
@@ -245,6 +247,13 @@ async function responderNaVez(params: ResponderLeadParams): Promise<void> {
       console.log("[lead ia] frases repetidas removidas", { conversaId, removidas: semRepeticao.removidas.length });
     }
     saida = semRepeticao.saida;
+    // Nunca abrir com "Entendi"; Especial de Natal só até 23/12; no bloco da
+    // apresentação, PDF depois da autoridade e promoção antes do convite (§10.34).
+    saida = ajustesBaloesLead(saida, {
+      agora: new Date(),
+      textosEnviados: historico.filter((m) => m.direcao === "saida").map((m) => m.texto),
+      prompt,
+    });
     // Nunca terminar em "já te passo"/"vou verificar" sem entregar: vira
     // passagem para humano, com aviso à pessoa e à equipe.
     const garantida = garantirEntregaOuPassagem(saida);
@@ -310,9 +319,10 @@ async function enviarSaida(
   saida: SaidaLead
 ): Promise<"enviada" | "interrompida" | "falhou"> {
   const { conversaId, telefone, canal, wamidEntrada, ultimaLidaId } = ctx;
+  const faixaDigitando = faixaDigitandoLeadMs(process.env);
   for (const envio of planejarEnvios(saida)) {
     if (wamidEntrada) await enviarDigitando(canal, wamidEntrada);
-    await esperar(tempoDigitacaoMs(envio));
+    await esperar(tempoDigitacaoMs(envio, faixaDigitando));
 
     const conferidoEm = new Date();
     if (await chegouMensagemNova(conversaId, ultimaLidaId)) {

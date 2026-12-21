@@ -16,7 +16,9 @@ export const CONFIG_FILA = {
   // Trava com mais que isso é de um processamento que morreu (maxDuration 300 s).
   travaExpiraMs: 6 * 60 * 1000,
   // Quanto quem chegou depois espera a trava ficar livre, e de quanto em quanto confere.
-  esperaTravaMaxMs: 120_000,
+  // 90 s: quem está respondendo para no próximo balão (IA até ~41 s + um balão
+  // até ~14 s); menor que antes (120 s) para caber com os balões separados (§10.34).
+  esperaTravaMaxMs: 90_000,
   intervaloTravaMs: 2000,
 };
 

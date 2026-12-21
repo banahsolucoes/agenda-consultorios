@@ -335,7 +335,7 @@ Migration `20260724110000_add_whatsapp_conversas_mensagens` aplicada manualmente
 
 ### 10.4 Variáveis de ambiente
 
-`WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_LEAD_TESTE_NUMEROS` (2026-11-06, §10.13), `WHATSAPP_IA_LEAD_ATIVA` e `APP_URL` (2026-11-06, §10.14), `WHATSAPP_LEAD_CANAL_SOMENTE_TESTE` (2026-11-24, §10.15), `WHATSAPP_LEMBRETE_30MIN_ATIVO` e `WHATSAPP_LEMBRETE_30MIN_SOMENTE_TESTE` (2026-11-26, §10.16), `WHATSAPP_LEMBRETE_30MIN_MODELO_LINK` (2026-12-02, §10.16), `WHATSAPP_LEADS_PLANILHA_ATIVO`, `WHATSAPP_LEADS_PLANILHA_SOMENTE_TESTE` e `GOOGLE_SERVICE_ACCOUNT_JSON` (2026-11-26, §10.17), `WHATSAPP_CONFIRMACAO_DIA_ATIVA` (2026-11-27, §10.18), `WHATSAPP_LEMBRETE_48H_ATIVO` (2026-11-27, §10.5), `WHATSAPP_LINK_MEET_AUTO_ATIVO` (2026-11-30, §10.18) e `WHATSAPP_IA_ESPERA_SEGUNDOS` (2026-12-21, §10.33) — chaves em `.env.example` (sem valores), `.env` real segue fora do controle de versão. Configuradas também em produção via `vercel env add ... production` (não sincronizadas automaticamente do `.env` — mesmo padrão do `CRON_SECRET`).
+`WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_LEAD_TESTE_NUMEROS` (2026-11-06, §10.13), `WHATSAPP_IA_LEAD_ATIVA` e `APP_URL` (2026-11-06, §10.14), `WHATSAPP_LEAD_CANAL_SOMENTE_TESTE` (2026-11-24, §10.15), `WHATSAPP_LEMBRETE_30MIN_ATIVO` e `WHATSAPP_LEMBRETE_30MIN_SOMENTE_TESTE` (2026-11-26, §10.16), `WHATSAPP_LEMBRETE_30MIN_MODELO_LINK` (2026-12-02, §10.16), `WHATSAPP_LEADS_PLANILHA_ATIVO`, `WHATSAPP_LEADS_PLANILHA_SOMENTE_TESTE` e `GOOGLE_SERVICE_ACCOUNT_JSON` (2026-11-26, §10.17), `WHATSAPP_CONFIRMACAO_DIA_ATIVA` (2026-11-27, §10.18), `WHATSAPP_LEMBRETE_48H_ATIVO` (2026-11-27, §10.5), `WHATSAPP_LINK_MEET_AUTO_ATIVO` (2026-11-30, §10.18) `WHATSAPP_IA_ESPERA_SEGUNDOS` (2026-12-21, §10.33) e `WHATSAPP_IA_DIGITANDO_SEGUNDOS` (2026-12-21, §10.34) — chaves em `.env.example` (sem valores), `.env` real segue fora do controle de versão. Configuradas também em produção via `vercel env add ... production` (não sincronizadas automaticamente do `.env` — mesmo padrão do `CRON_SECRET`).
 
 ### 10.5 Envio de saída — lembrete de confirmação (2026-07-24)
 
@@ -481,7 +481,7 @@ Substitui o esqueleto do modo LEAD (§10.13). Mesmo cliente Anthropic, mesmo mod
 4. **Teto**: se a conversa já tem 40 respostas da IA (`MAX_RESPOSTAS_IA_POR_CONVERSA`), passa para humano com resumo "limite de mensagens da IA", sem chamar a IA. Uma "resposta" é um bloco de mensagens de saída da IA seguidas (`contarRespostasIa`), contado a partir do histórico, sem coluna nova.
 5. Janela de 24h fechada → não responde (só loga).
 6. **Chamada**: system = conteúdo do `.md` + bloco de contexto (`montarContexto`): data e hora em America/Sao_Paulo, nome do contato, palavra do CTA e origem: `leadCta` e `"planilha"` quando a conversa recebeu o modelo da planilha (§10.17, nome = `leadNome`), senão `null` e `"pessoa_escreveu"`. A linha sai como `Origem da conversa: planilha (...)` / `pessoa_escreveu (...)`: o valor `planilha` é o que o prompt cita na etapa 1 (abertura para quem recebeu o modelo). Mensagens = últimas 30 da conversa (`montarHistorico`): entrada → `user`, saída → `assistant`, falas seguidas do mesmo lado juntadas, sempre começando por `user`. Mídia sem texto (áudio, imagem) vira o marcador `[mensagem do tipo audio, sem texto]`. Se a última fala for da clínica (humano respondeu pelo inbox durante a espera), não responde.
-7. **Saída estruturada** (`output_config.format` json_schema, `SAIDA_LEAD_SCHEMA`): `{ mensagens: [{ texto, botoes, enviarMidiaKitDepois? }], passarParaHumano: { resumo } | null, encerrar }`. A chamada usa `timeout` de 20s e 1 retry. `normalizarSaidaLead` valida e normaliza: no máximo 5 mensagens (2 desde 2026-12-21, §10.33) e 3 botões por mensagem (até 2026-11-06 eram 3 mensagens); botões aparados, sem vazios/repetidos, cortados em 20 caracteres (por code point, sem partir emoji); texto cortado em 1024 (com botões) ou 4096 (limites da Meta); textos vazios descartados. Estrutura inválida → log `[lead ia] saída inválida do modelo` e nada é enviado.
+7. **Saída estruturada** (`output_config.format` json_schema, `SAIDA_LEAD_SCHEMA`): `{ mensagens: [{ texto, botoes, enviarMidiaKitDepois? }], passarParaHumano: { resumo } | null, encerrar }`. A chamada usa `timeout` de 20s e 1 retry. `normalizarSaidaLead` valida e normaliza: no máximo 5 mensagens (2 desde 2026-12-21, §10.33; 6, em balões separados, desde o mesmo dia, §10.34) e 3 botões por mensagem (até 2026-11-06 eram 3 mensagens); botões aparados, sem vazios/repetidos, cortados em 20 caracteres (por code point, sem partir emoji); texto cortado em 1024 (com botões) ou 4096 (limites da Meta); textos vazios descartados. Estrutura inválida → log `[lead ia] saída inválida do modelo` e nada é enviado.
    **Promessa sem entrega** (2026-12-10, `garantirEntregaOuPassagem`): se a resposta não tem `passarParaHumano` nem `encerrar` e a última mensagem (sem botões, sem terminar em "?") é uma promessa ("já te passo", "já te envio", "vou verificar", "um momento"... — `ehPromessaSemEntrega`), ou se a resposta veio vazia, a última mensagem vira `MENSAGEM_PASSAGEM_HUMANO` ("Vamos verificar aqui e já te retornamos 😊"; mantida se já falar em retorno) e a saída ganha `passarParaHumano`, o que leva a conversa a `aguardando_humano` e avisa `WHATSAPP_TELEFONE_NOTIFICACAO_HUMANO` (passo 10). Log `[lead ia] resposta sem entrega, passando para humano`. Caso real: "é caro ? fica onde ?" respondido só com "Claro! Já te passo tudo isso 😊". O prompt também mudou: pergunta de preço/local é respondida na hora (texto da promoção vigente + local online/presencial) e o fluxo retoma em online/presencial (seção "Perguntas de preço e de local" de `lead-consultorio.md`).
 8. O estado é relido antes de enviar: se um humano assumiu durante a chamada, nada é enviado.
 9. **Envio**, sempre pelo canal da conversa (`canal` do §10.13), na ordem de `planejarEnvios`, com "digitando..." e espera proporcional antes de cada envio (abaixo): texto → `enviarMensagemLivre`; texto com botões → `enviarBotoes` (`interactive.type: "button"`, reply buttons `btn_1..3`); mídia kit → `enviarDocumento` com link `${APP_URL}/midia-kit-pamela-rachid.pdf?v=<VERSAO_MIDIA_KIT>` (sem `APP_URL`: `https://agenda.banahdigital.com.br`) e filename `Midia Kit - Dra. Pamela Rachid.pdf`. Para no primeiro erro de envio. Cada mensagem enviada vira `MensagemWhatsapp` (`saida`, `respondidaPorIa: true`, `tipo` `livre`/`botoes`/`documento`; botões gravados no texto como `[Botões: A | B]`, mídia kit como `[Mídia kit enviado: ...]`, para a IA ver no histórico).
@@ -1068,11 +1068,11 @@ Envs: `WHATSAPP_AVISO_ATRASO_MODELO_ATIVO`, `WHATSAPP_NUMERO_JUBA` (novas; ausen
 3. **Antes de cada balão** (depois do "digitando..."), `chegouMensagemNova`: se a pessoa mandou mensagem depois da última que esta resposta leu, não manda o resto, não faz passagem/encerramento e solta a trava; a chamada da mensagem nova reprocessa com a conversa atualizada (incluindo o que já saiu). Cada saída é gravada com o horário dessa conferência (`criadoEm`), então mensagem que chega durante o envio fica depois dela no histórico e é respondida.
 
 **Menos texto** (lead e paciente):
-- No máximo **2 balões** por resposta (`MAX_MENSAGENS_POR_RESPOSTA`, `MAX_MENSAGENS_PACIENTE`). Se a IA mandar mais, a última fica e as anteriores viram uma só (`limitarMensagensLead`; no paciente, `normalizarSaidaPaciente`), sem perder texto. O PDF do mídia kit não conta e sai com a legenda `LEGENDA_MIDIA_KIT` ("Esse é o material de apresentação da Dra. Pâmela Rachid.").
+- No máximo **2 balões** por resposta (`MAX_MENSAGENS_POR_RESPOSTA`, `MAX_MENSAGENS_PACIENTE`; **no lead, trocado por balões separados no mesmo dia, §10.34**; o paciente continua com 2). Se a IA mandar mais, a última fica e as anteriores viram uma só (`limitarMensagensLead`; no paciente, `normalizarSaidaPaciente`), sem perder texto. O PDF do mídia kit não conta e sai com a legenda `LEGENDA_MIDIA_KIT` ("Esse é o material de apresentação da Dra. Pâmela Rachid.").
 - `removerRepeticoesLead` (só lead), antes de `garantirEntregaOuPassagem`: mídia kit já enviado na conversa → sem PDF; frase de 40+ caracteres que já saiu na conversa (comparada sem acento, emoji e pontuação) é retirada, menos pergunta e frase de retorno; balão que fica vazio some; textos fixos do roteiro (lista com "•" ou 3+ parágrafos) não são recortados. Se não sobrar nada, vira passagem para humano.
 - Prompt do lead: blocos reescritos para 2 mensagens (4–7: validação + autoridade, PDF, convite; com acolhimento: acolhimento, PDF, validação + autoridade + convite; 8–14: "Como funciona" + promoção, depois pagamento + pergunta online/presencial), apresentação da Dra. e mídia kit uma vez por conversa, não repetir frase, ler todas as mensagens seguidas e responder primeiro a pergunta. A validação de caso complexo não diz mais que a Dra. "já acompanhou muitos pacientes com [queixa]"; o "Nunca" proíbe afirmar experiência com a queixa específica. Prompt do paciente: 2 mensagens, não repetir, ler todas as mensagens.
 
-**Tempo**: `maxDuration` do webhook passou de 150 para 300 s (máximo do Hobby com Fluid Compute): espera 25 s + vez na fila até 120 s + IA até ~41 s + 2 balões e PDF ≈ 216 s.
+**Tempo** (recalculado em §10.34): `maxDuration` do webhook passou de 150 para 300 s (máximo do Hobby com Fluid Compute): espera 25 s + vez na fila até 120 s + IA até ~41 s + 2 balões e PDF ≈ 216 s.
 
 **Env nova**: `WHATSAPP_IA_ESPERA_SEGUNDOS` (opcional; ausente = 25).
 
@@ -1087,6 +1087,52 @@ Envs: `WHATSAPP_AVISO_ATRASO_MODELO_ATIVO`, `WHATSAPP_NUMERO_JUBA` (novas; ausen
 **Testes**: `route.test.ts`, bloco "caso de 21/12": como lead, 1 resposta com as 3 mensagens, sem passagem; interrompida depois do acolhimento, a seguinte recebe o aviso e as 3 mensagens; cadastro ATIVO → IA do paciente; FINALIZADO → IA do lead. Avaliação com a IA real: `queixaSaudeLead.eval.test.ts` (`AVALIAR_IA=1`).
 
 **Testes**: `src/app/api/whatsapp/webhook/route.test.ts` (webhook de ponta a ponta com banco em memória, `prismaMemoria.testeUtil.ts`: mesmo wamid em sequência e em paralelo, 200 antes da IA, edição durante a espera e depois da resposta, `unsupported`/edit, `revoke`, 3 mensagens seguidas → 1 resposta com as 3, mensagem nova no meio do envio, trava ocupada, paciente); `leadRegras.test.ts` (espera, histórico, limite de 2, sem repetição, prompt); `edicaoMensagem.test.ts`.
+
+### 10.34 Lead em balões separados, com "digitando" entre eles (2026-12-21)
+
+Pedido do Israel depois do teste de 21/12 01:05 (que funcionou: esperou, citou as 3 queixas, sem passagem). A 1ª resposta ao lead saía num balão grande; agora sai como uma pessoa digitando, uma ideia por balão. **Só lead**; o paciente continua com no máximo 2 balões (§10.33).
+
+**Sequência da 1ª resposta ao lead** (prompt `lead-consultorio.md`, "Ritmo da conversa"):
+- (a) saudação e apresentação ("Oi, {nome}! Tudo bem? Me chamo Daiane, sou assistente da Dra. Pâmela Rachid."), só se ainda não se apresentou na conversa (no modelo da planilha já foi);
+- (b) acolhimento em 1 frase, citando todas as queixas com as palavras da pessoa;
+- (c) validação + autoridade ("Ela é uma profissional renomada…"), marcada com `enviarMidiaKitDepois`;
+- (d) PDF com a legenda "Esse é o material de apresentação da Dra. Pâmela Rachid.";
+- (e) Especial de Natal, só até 23/12/2026;
+- (f) convite com SIM / TIRAR DÚVIDAS, sempre o último.
+
+O bloco 8–14 também vai separado: "Como funciona" → promoção (se ainda não enviada) → "Pagamento, sessões e gravações" → online/presencial com botões. Cada texto fixo vai num balão só dele.
+
+**Código** (`leadRegras.ts`, aplicado em `responderLead.ts` depois de `removerRepeticoesLead` e antes de `garantirEntregaOuPassagem`, por `ajustesBaloesLead`):
+- `MAX_MENSAGENS_POR_RESPOSTA = 6` (era 2). Acima disso, `limitarMensagensLead` junta como antes, sem perder texto. O schema e o contexto dizem "até 6, uma ideia por mensagem, botões na última".
+- `semAberturaEntendi`: mensagem que começa com "Entendi" / "Entendi que" / "Entendi perfeitamente" (também depois do nome: "Israel, entendi…") perde a palavra e a frase continua; uma mensagem que era só "Entendi." some.
+- `semPromocaoVencida`: depois de 23/12/2026 (dia em São Paulo, `promocaoNatalVigente`), mensagem com "Especial de Natal" não sai, mesmo que o modelo mande.
+- `ajustarBlocoApresentacao`, só quando a resposta leva o PDF (1ª vez na conversa):
+  - o PDF vai para depois da mensagem com "profissional renomada";
+  - se a IA esqueceu a frase da autoridade (`FRASE_AUTORIDADE_DRA`, igual à do prompt) e ela ainda não saiu na conversa, a frase entra no fim do balão antes do PDF;
+  - Especial de Natal vigente, ainda não enviado na conversa e esquecido pela IA → entra antes do convite. O texto vem do próprio prompt (bloco "### Promoção vigente", `textoFixoDoPrompt`, aceita `\r\n`).
+- `planejarEnvios`: o PDF nunca sai depois da última mensagem com botões.
+- `removerRepeticoesLead`: texto fixo cujas linhas já saíram todas na conversa (ex.: o Natal enviado na 1ª resposta, pedido de novo no bloco 8–14) some inteiro. Antes, texto fixo nunca era mexido.
+
+**"Digitando"**: antes de cada balão, `enviarDigitando`, depois uma pausa proporcional ao texto do balão (45 ms por caractere). A faixa vem de `WHATSAPP_IA_DIGITANDO_SEGUNDOS` (`faixaDigitandoLeadMs`, formato "min-max", padrão `2-6`, cada valor limitado a 1–8 s, inválido = padrão). O PDF espera 3 s. O paciente segue com 2–7 s. A checagem `chegouMensagemNova` continua antes de CADA balão: se a pessoa escreveu, nada mais sai e a chamada da mensagem nova reprocessa com a conversa atualizada, que inclui os balões que já saíram e o aviso de resposta interrompida.
+
+**Tempo** (`maxDuration = 300`):
+- espera 25 s + fila até 90 s (`CONFIG_FILA.esperaTravaMaxMs`, era 120 s) + IA até ~41 s + até 7 envios (6 balões + PDF) × (digitando até 5 s de timeout + pausa até 6 s + envio ~1,5 s) ≈ 87 s → **≈ 245 s**;
+- no extremo (espera 60 s, digitando "8-8") ≈ 294 s;
+- no caso normal: 1ª resposta com 5 balões + PDF ≈ 25 + 5 + 6 × ~5 ≈ 60 s.
+
+**Prompt**: "Uma ideia por mensagem"; "A mensagem com botões é sempre a última da resposta. O PDF sempre sai antes dela."; "Use as palavras da pessoa, sem trocar nem generalizar" (exemplo: "fico sem voz no fim do dia" ≠ "fica sem voz durante o dia"); "Nunca comece uma mensagem com 'Entendi'". Os blocos foram reescritos na sequência (a)–(f) e o 8–14 em 4 mensagens. Estes ficam sem filtro em código e dependem do modelo: trocar as palavras da pessoa, e uma paráfrase na validação ("recuperar a voz durante o dia"). A checagem acontece no eval.
+
+**Env nova**: `WHATSAPP_IA_DIGITANDO_SEGUNDOS` (opcional; ausente = `2-6`). Sem migração.
+
+**Testes**:
+- `route.test.ts`, bloco "lead em balões separados":
+  - ordem (a)–(f) com "digitando" antes de cada envio e a legenda do PDF;
+  - em 24/12 o Natal não sai;
+  - "Entendi que…" sai sem o "Entendi";
+  - pessoa escreve entre o balão (c) e o PDF (d) → nada mais sai e a 2ª chamada lê as 3 mensagens, os balões (a)–(c) e a pergunta nova, com o aviso de resposta interrompida.
+- `route.test.ts`, bloco "bloco da apresentação": PDF movido para depois da autoridade e Natal inserido antes do convite; Natal já enviado não repete.
+- `leadRegras.test.ts`: faixa do digitando, pausa proporcional, PDF antes dos botões, `semAberturaEntendi`, Natal até 23/12 23h59 em SP, frase da autoridade, extração do texto fixo e asserções do prompt.
+- Avaliação com a IA de verdade (`queixaSaudeLead.eval.test.ts`): até 6 balões, botões só no último, PDF antes dele, sem "Entendi", sem "sem voz durante o dia". 3 passaram de 3, com 3 repetições cada. `primeiroContatoV2.eval` e `acolhimento.eval` foram ajustados ao bloco novo.
 
 ### 10.3 Regras de negócio centrais
 

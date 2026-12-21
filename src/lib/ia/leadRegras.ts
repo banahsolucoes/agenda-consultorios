@@ -9,9 +9,11 @@ import { TIPO_MENSAGEM_AVISO_GRAVACAO } from "@/lib/whatsapp/avisoGravacao";
 // saída do modelo, decisão de chamar ou não a IA, contagem de respostas e
 // montagem do histórico. Sem Prisma nem rede, para testar sem dependências.
 
-// No máximo 2 balões por resposta (2026-12-21, §10.33). Se o modelo mandar
-// mais, as excedentes são juntadas (limitarMensagensLead), sem perder texto.
-export const MAX_MENSAGENS_POR_RESPOSTA = 2;
+// Balões separados, uma ideia por balão, com "digitando" entre eles
+// (2026-12-21, §10.34; de manhã eram no máximo 2, §10.33). Teto de 6 textos
+// (+ o PDF) por resposta, para caber no maxDuration; acima disso as excedentes
+// são juntadas (limitarMensagensLead), sem perder texto.
+export const MAX_MENSAGENS_POR_RESPOSTA = 6;
 const MAX_MENSAGENS_LIDAS = 10; // quantas o normalizador lê antes de juntar
 export const MAX_BOTOES_POR_MENSAGEM = 3;
 export const MAX_CARACTERES_BOTAO = 20;
@@ -79,7 +81,7 @@ export const SAIDA_LEAD_SCHEMA = {
   properties: {
     mensagens: {
       type: "array",
-      description: "De 0 a 2 mensagens, enviadas nesta ordem. Cada uma curta (até 3 ou 4 linhas), exceto os textos fixos.",
+      description: "De 0 a 6 mensagens, enviadas nesta ordem, cada uma num balão: uma ideia por mensagem. Cada uma curta (até 3 ou 4 linhas), exceto os textos fixos. A mensagem com botões é sempre a última.",
       items: {
         type: "object",
         properties: {
@@ -129,7 +131,7 @@ export function truncar(texto: string, max: number): string {
 
 // Valida e normaliza a saída bruta do modelo (string JSON ou objeto). Devolve
 // null se a estrutura for inválida: quem chama loga e não envia nada.
-// Normalizações: no máximo 2 mensagens (limitarMensagensLead) e 3 botões por mensagem; botões
+// Normalizações: no máximo 6 mensagens (limitarMensagensLead) e 3 botões por mensagem; botões
 // aparados, sem vazios, sem repetidos e cortados em 20 caracteres; textos
 // vazios descartados; texto cortado no limite da Meta.
 // Mídia kit: o PDF sai logo depois da primeira mensagem (mantida) marcada com
@@ -285,6 +287,7 @@ export function removerRepeticoesLead(
   const jaDitas = new Set(
     conversa.textosEnviados.flatMap(frasesDe).map(chaveFrase).filter((c) => c.length >= MIN_CARACTERES_FRASE_REPETIDA)
   );
+  const jaDitasLinhas = new Set(conversa.textosEnviados.flatMap((t) => t.split("\n")).map(chaveFrase));
   const posicaoPedida = conversa.midiaKitJaEnviado ? null : saida.posicaoMidiaKit;
   const removidas: string[] = [];
   const mensagens: MensagemLead[] = [];
@@ -292,7 +295,16 @@ export function removerRepeticoesLead(
 
   saida.mensagens.forEach((m, i) => {
     let texto = m.texto;
-    if (!pareceTextoFixo(texto)) {
+    if (pareceTextoFixo(texto)) {
+      // Texto fixo (ex.: Especial de Natal, já enviado na 1ª resposta) não é
+      // recortado: sai inteiro, ou some inteiro se todas as linhas dele já
+      // saíram na conversa.
+      const linhas = texto.split("\n").map(chaveFrase).filter((c) => c.length >= 3);
+      if (linhas.length > 0 && linhas.every((c) => jaDitasLinhas.has(c))) {
+        removidas.push(texto.split("\n")[0].trim());
+        texto = "";
+      }
+    } else {
       const linhas = texto.split("\n").map((linha) => {
         const frases = frasesDaLinha(linha);
         const ficam = frases.filter((f) => {
@@ -437,22 +449,159 @@ export type Envio =
   | { tipo: "documento" };
 
 // Ordem final dos envios de uma resposta, com o mídia kit na posição certa.
+// O PDF nunca sai depois do convite com botões (§10.34): se a posição pedida
+// fica depois da última mensagem com botões, vai para logo antes dela.
 export function planejarEnvios(saida: SaidaLead): Envio[] {
   const envios: Envio[] = saida.mensagens.map((m) =>
     m.botoes.length > 0 ? { tipo: "botoes", texto: m.texto, botoes: m.botoes } : { tipo: "livre", texto: m.texto }
   );
   if (saida.posicaoMidiaKit !== null) {
-    envios.splice(Math.min(saida.posicaoMidiaKit, envios.length), 0, { tipo: "documento" });
+    const ultimaComBotoes = saida.mensagens.map((m) => m.botoes.length > 0).lastIndexOf(true);
+    let posicao = Math.min(saida.posicaoMidiaKit, envios.length);
+    if (ultimaComBotoes >= 0 && posicao > ultimaComBotoes) posicao = ultimaComBotoes;
+    envios.splice(posicao, 0, { tipo: "documento" });
   }
   return envios;
 }
 
-// Tempo de "digitando..." antes de um envio: 45 ms por caractere, entre 2 s e
-// 7 s; documento, 3 s fixos.
-export function tempoDigitacaoMs(envio: Envio): number {
-  if (envio.tipo === "documento") return DIGITACAO_DOCUMENTO_MS;
+// "digitando..." do lead (§10.34): pausa antes de cada balão entre o mínimo e
+// o máximo de WHATSAPP_IA_DIGITANDO_SEGUNDOS ("min-max", padrão "2-6"; cada
+// valor entre 1 e 8 s, para caber no maxDuration).
+export const DIGITANDO_LEAD_PADRAO = { minMs: 2000, maxMs: 6000 };
+export function faixaDigitandoLeadMs(env: Record<string, string | undefined>): { minMs: number; maxMs: number } {
+  const m = env.WHATSAPP_IA_DIGITANDO_SEGUNDOS?.trim().replace(/,/g, ".").match(/^(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)$/);
+  if (!m) return DIGITANDO_LEAD_PADRAO;
+  const limitar = (s: number) => Math.round(Math.min(8, Math.max(1, s)) * 1000);
+  const [minMs, maxMs] = [limitar(Number(m[1])), limitar(Number(m[2]))];
+  return minMs <= maxMs ? { minMs, maxMs } : DIGITANDO_LEAD_PADRAO;
+}
+
+// Tempo de "digitando..." antes de um envio: 45 ms por caractere, entre o
+// mínimo e o máximo da faixa (padrão 2 s a 7 s, que é o do modo paciente);
+// documento, 3 s fixos (dentro da faixa).
+export function tempoDigitacaoMs(envio: Envio, faixa = { minMs: DIGITACAO_MIN_MS, maxMs: DIGITACAO_MAX_MS }): number {
+  if (envio.tipo === "documento") return Math.min(faixa.maxMs, Math.max(faixa.minMs, DIGITACAO_DOCUMENTO_MS));
   const ms = Array.from(envio.texto).length * DIGITACAO_MS_POR_CARACTERE;
-  return Math.min(DIGITACAO_MAX_MS, Math.max(DIGITACAO_MIN_MS, ms));
+  return Math.min(faixa.maxMs, Math.max(faixa.minMs, ms));
+}
+
+// ---------------------------------------------------------------------------
+// Ajustes de texto do lead (§10.34), aplicados depois do modelo.
+
+// Nunca abrir com "Entendi" / "Entendi que" / "Entendi perfeitamente": a
+// palavra sai e a frase continua ("Entendi que você tem rouquidão" → "Você tem
+// rouquidão"). Vale também depois do nome ("Israel, entendi que…" → "Israel, você…").
+const ABERTURA_ENTENDI = /^(\s*(?:[\p{L}]+,\s*)?)entendi\b(?:\s+perfeitamente)?(?:\s+que\b)?[\s,.!:;—–-]*/iu;
+export function semAberturaEntendi(saida: SaidaLead): SaidaLead {
+  let mudou = false;
+  const mensagens = saida.mensagens.map((m) => {
+    const r = m.texto.match(ABERTURA_ENTENDI);
+    if (!r) return m;
+    mudou = true;
+    const prefixo = r[1];
+    let resto = m.texto.slice(r[0].length);
+    resto = prefixo ? resto : resto.charAt(0).toUpperCase() + resto.slice(1);
+    return { ...m, texto: `${prefixo}${resto}`.trim() };
+  });
+  if (!mudou) return saida;
+  // Mensagem que era só "Entendi." some; o mídia kit continua no mesmo lugar.
+  let posicaoMidiaKit = saida.posicaoMidiaKit;
+  const finais: MensagemLead[] = [];
+  mensagens.forEach((m, i) => {
+    if (m.texto) finais.push(m);
+    else if (posicaoMidiaKit !== null && i < saida.posicaoMidiaKit!) posicaoMidiaKit--;
+  });
+  return { ...saida, mensagens: finais, posicaoMidiaKit };
+}
+
+// Especial de Natal: vale até 23/12/2026 (fim do dia em São Paulo). Depois
+// disso, mensagem com o texto da promoção não sai, mesmo que o modelo mande.
+export const FIM_PROMOCAO_NATAL_SP = "2026-12-23";
+const PADRAO_PROMOCAO_NATAL = /especial de natal/i;
+export function promocaoNatalVigente(agora: Date): boolean {
+  const diaSP = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(agora); // AAAA-MM-DD
+  return diaSP <= FIM_PROMOCAO_NATAL_SP;
+}
+export function contemPromocaoNatal(texto: string): boolean {
+  return PADRAO_PROMOCAO_NATAL.test(texto);
+}
+
+// Texto de dentro de um bloco fixo do prompt ("### <título>" seguido do bloco
+// entre crases), para a plataforma usar o mesmo texto que a IA usaria.
+export function textoFixoDoPrompt(prompt: string, titulo: string): string | null {
+  const inicio = prompt.indexOf(`### ${titulo}`);
+  if (inicio < 0) return null;
+  // Aceita quebra de linha \r\n (arquivo salvo no Windows).
+  const m = prompt.slice(inicio).replace(/\r\n/g, "\n").match(/```\n([\s\S]*?)\n?```/);
+  return m ? m[1].trim() : null;
+}
+
+// Bloco da apresentação (etapas 4 a 7, §10.34), quando a resposta leva o PDF:
+// o PDF sai depois da autoridade ("Ela é uma profissional renomada…") e antes
+// do convite; a promoção (quando `promocao` vem preenchida: vigente e ainda não
+// enviada na conversa) entra logo antes do convite, se a IA não a mandou.
+// Frase da etapa 5, a mesma do prompt. Se a resposta leva o PDF (1ª vez na
+// conversa) e a IA esqueceu a frase, ela entra no fim do balão antes do PDF.
+export const FRASE_AUTORIDADE_DRA =
+  "Ela é uma profissional renomada, que possui metodologia e protocolos em Voz Profissional e Comunicação protegidos por direitos autorais, tamanha a satisfação de seus clientes.";
+const PADRAO_AUTORIDADE = /profissional renomada/i;
+
+export function ajustarBlocoApresentacao(
+  saida: SaidaLead,
+  opcoes: { promocao: string | null; autoridadeJaEnviada?: boolean }
+): SaidaLead {
+  if (saida.posicaoMidiaKit === null) return saida;
+  const mensagens = [...saida.mensagens];
+  let posicao = saida.posicaoMidiaKit;
+  let convite = mensagens.map((m) => m.botoes.length > 0).lastIndexOf(true);
+  const limite = convite >= 0 ? convite : mensagens.length;
+  const autoridade = mensagens.findIndex((m) => PADRAO_AUTORIDADE.test(m.texto));
+  if (autoridade >= posicao && autoridade < limite) posicao = autoridade + 1;
+  if (convite >= 0 && posicao > convite) posicao = convite;
+  let incluiuAutoridade = false;
+  if (autoridade < 0 && !opcoes.autoridadeJaEnviada) {
+    const antes = posicao - 1;
+    if (antes >= 0 && mensagens[antes].botoes.length === 0) {
+      mensagens[antes] = { ...mensagens[antes], texto: `${mensagens[antes].texto.trim()} ${FRASE_AUTORIDADE_DRA}` };
+    } else {
+      mensagens.splice(posicao, 0, { texto: FRASE_AUTORIDADE_DRA, botoes: [] });
+      posicao++;
+      if (convite >= 0) convite++;
+    }
+    incluiuAutoridade = true;
+  }
+  if (opcoes.promocao && !mensagens.some((m) => contemPromocaoNatal(m.texto))) {
+    const onde = convite >= 0 ? convite : mensagens.length;
+    mensagens.splice(Math.max(onde, posicao), 0, { texto: opcoes.promocao, botoes: [] });
+    if (convite >= 0) convite++;
+  }
+  if (!incluiuAutoridade && posicao === saida.posicaoMidiaKit && mensagens.length === saida.mensagens.length) return saida;
+  return { ...saida, mensagens, posicaoMidiaKit: posicao };
+}
+
+// Os ajustes de §10.34 juntos, na ordem da produção (responderLead.ts):
+// sem "Entendi", sem promoção vencida e o bloco da apresentação em ordem.
+export function ajustesBaloesLead(
+  saida: SaidaLead,
+  opcoes: { agora: Date; textosEnviados: string[]; prompt: string }
+): SaidaLead {
+  const promocaoPendente =
+    promocaoNatalVigente(opcoes.agora) && !opcoes.textosEnviados.some((t) => contemPromocaoNatal(t));
+  return ajustarBlocoApresentacao(semPromocaoVencida(semAberturaEntendi(saida), opcoes.agora), {
+    promocao: promocaoPendente ? textoFixoDoPrompt(opcoes.prompt, "Promoção vigente") : null,
+    autoridadeJaEnviada: opcoes.textosEnviados.some((t) => PADRAO_AUTORIDADE.test(t)),
+  });
+}
+
+export function semPromocaoVencida(saida: SaidaLead, agora: Date): SaidaLead {
+  if (promocaoNatalVigente(agora) || !saida.mensagens.some((m) => PADRAO_PROMOCAO_NATAL.test(m.texto))) return saida;
+  let posicaoMidiaKit = saida.posicaoMidiaKit;
+  const mensagens: MensagemLead[] = [];
+  saida.mensagens.forEach((m, i) => {
+    if (!PADRAO_PROMOCAO_NATAL.test(m.texto)) mensagens.push(m);
+    else if (posicaoMidiaKit !== null && i < saida.posicaoMidiaKit!) posicaoMidiaKit--;
+  });
+  return { ...saida, mensagens, posicaoMidiaKit };
 }
 
 // Flags: WHATSAPP_IA_LEAD_ATIVA precisa ser "true" (ausente = desligada) e o
@@ -683,7 +832,7 @@ export function montarContexto(ctx: ContextoLead): string {
     "",
     "## Formato da resposta",
     "Responda só no formato estruturado pedido:",
-    "- `mensagens`: no máximo 2, enviadas nesta ordem. Cada uma tem `texto` e `botoes` (até 3 botões de no máximo 20 caracteres; lista vazia se não houver).",
+    "- `mensagens`: até 6, enviadas nesta ordem, cada uma num balão separado (uma ideia por mensagem). Cada uma tem `texto` e `botoes` (até 3 botões de no máximo 20 caracteres; lista vazia se não houver). A mensagem com botões é sempre a última.",
     `- Ação ENVIAR_MIDIA_KIT: marque \`enviarMidiaKitDepois: true\` na mensagem que deve vir logo antes do PDF. O PDF é enviado logo depois dela, com a legenda "${LEGENDA_MIDIA_KIT}" (não escreva essa frase), e antes da mensagem seguinte. Marque no máximo uma mensagem, e só se o material ainda não foi enviado nesta conversa.`,
     "- `passarParaHumano`: { resumo } ou null (ação PASSAR_PARA_HUMANO).",
     "- `encerrar`: true para a ação ENCERRAR.",

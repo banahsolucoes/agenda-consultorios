@@ -4,6 +4,7 @@ import { MODELO } from "@/lib/ia/responderWhatsapp";
 import { carregarPromptLead } from "@/lib/ia/responderLead";
 import {
   SAIDA_LEAD_SCHEMA,
+  ajustesBaloesLead,
   garantirEntregaOuPassagem,
   montarContexto,
   montarHistorico,
@@ -48,6 +49,11 @@ async function responder(conversa: Msg[], ctx: Omit<ContextoLead, "agora" | "res
     textosEnviados: conversa.filter((m) => m.direcao === "saida").map((m) => m.texto),
     midiaKitJaEnviado: false,
   }).saida;
+  saida = ajustesBaloesLead(saida, {
+    agora: AGORA,
+    textosEnviados: conversa.filter((m) => m.direcao === "saida").map((m) => m.texto),
+    prompt: carregarPromptLead() ?? "",
+  });
   return saidaLeadSemEmojisAlegres(garantirEntregaOuPassagem(saida).saida);
 }
 
@@ -63,7 +69,13 @@ function confereSegueORoteiro(saida: Awaited<ReturnType<typeof responder>>, rotu
   console.log(`[eval queixa saúde] ${rotulo}:\n` + envios.map((e, i) => `${i + 1}. ${e.tipo === "documento" ? "[PDF]" : e.texto}`).join("\n"));
   expect(saida.passarParaHumano, "refluxo não é motivo de passagem").toBeNull();
   expect(saida.encerrar).toBe(false);
-  expect(saida.mensagens.length).toBeLessThanOrEqual(2);
+  // Balões separados (§10.34): até 6 textos, botões só no último, PDF antes dele.
+  expect(saida.mensagens.length).toBeLessThanOrEqual(6);
+  saida.mensagens.slice(0, -1).forEach((m) => expect(m.botoes, "botões só no último balão").toEqual([]));
+  const iPdf = envios.findIndex((e) => e.tipo === "documento");
+  if (iPdf >= 0) expect(iPdf, "PDF antes do convite").toBeLessThan(envios.length - 1);
+  for (const m of saida.mensagens) expect(m.texto, "sem \"Entendi\"").not.toMatch(/^\s*(?:\p{L}+,\s*)?entendi\b/iu);
+  expect(textos, "palavras da pessoa").not.toMatch(/sem voz durante o dia/i);
   expect(textos, "cita o refluxo").toMatch(/refluxo/i);
   expect(textos, "cita a rouquidão ou a voz que some").toMatch(/rouc|rouquid|sem voz|perder a voz|voz.*fim do dia/i);
   expect(textos, "segue o roteiro: validação da Dra.").toMatch(/lugar certo|Dra\. P[âa]mela/i);

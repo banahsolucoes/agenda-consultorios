@@ -37,11 +37,12 @@ import {
 const JANELA_24H_MS = 24 * 60 * 60 * 1000;
 
 // As IAs lead e paciente rodam em after(), na mesma função. Pior caso
-// estimado (ARCHITECTURE.md §10.33): espera de 25s (até 60s) + vez na fila
-// (até 120s esperando outra resposta da conversa) + IA até ~41s + 2 mensagens
-// e o documento com "digitando" ≈ 25+120+41+30 ≈ 216s (≈ 251s com espera de
-// 60s). 300s é o máximo do Hobby com Fluid Compute (sem ele, o Hobby limita
-// a 60s e o deploy recusa este valor).
+// estimado (ARCHITECTURE.md §10.34): espera de 25s + vez na fila (até 90s
+// esperando outra resposta da conversa) + IA até ~41s + até 7 envios do lead
+// (6 balões + PDF), cada um com "digitando" (até 5s de timeout) + pausa (até
+// 6s) + envio e gravação (~1,5s) ≈ 87s → ≈ 245s. No extremo das variáveis
+// (espera 60s, digitando 8s) ≈ 294s. 300s é o máximo do Hobby com Fluid
+// Compute (sem ele, o Hobby limita a 60s e o deploy recusa este valor).
 export const maxDuration = 300;
 
 export async function GET(req: NextRequest) {

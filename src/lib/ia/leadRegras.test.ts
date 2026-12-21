@@ -27,6 +27,14 @@ import {
   removerRepeticoesLead,
   LEGENDA_MIDIA_KIT,
   respostaAnteriorInterrompida,
+  faixaDigitandoLeadMs,
+  semAberturaEntendi,
+  semPromocaoVencida,
+  promocaoNatalVigente,
+  ajustarBlocoApresentacao,
+  textoFixoDoPrompt,
+  FRASE_AUTORIDADE_DRA,
+  ajustesBaloesLead,
 } from "./leadRegras";
 
 const carregarPromptPlanilha = () =>
@@ -83,42 +91,27 @@ describe("normalizarSaidaLead", () => {
     expect(truncar("😊".repeat(25), 20)).toBe("😊".repeat(20));
   });
 
-  it("no máximo 2 mensagens: a primeira (ex.: acolhimento) fica sozinha e as seguintes viram uma, com os botões da última", () => {
+  it("balões separados: até 6 mensagens passam como vieram", () => {
+    expect(normalizarSaidaLead({ ...base, mensagens: msgs(6) })?.mensagens.map((m) => m.texto)).toEqual(["m1", "m2", "m3", "m4", "m5", "m6"]);
+  });
+
+  it("mais de 6: a primeira fica sozinha e as seguintes viram uma, com os botões da última (sem perder texto)", () => {
     const saida = normalizarSaidaLead({
       ...base,
-      mensagens: [{ texto: " " }, ...msgs(3), { texto: "Vamos agendar?", botoes: ["SIM", "TIRAR DÚVIDAS"] }],
+      mensagens: [{ texto: " " }, ...msgs(6), { texto: "Vamos agendar?", botoes: ["SIM", "TIRAR DÚVIDAS"] }],
     });
     expect(saida?.mensagens).toEqual([
       { texto: "m1", botoes: [] },
-      { texto: "m2\n\nm3\n\nVamos agendar?", botoes: ["SIM", "TIRAR DÚVIDAS"] },
+      { texto: "m2\n\nm3\n\nm4\n\nm5\n\nm6\n\nVamos agendar?", botoes: ["SIM", "TIRAR DÚVIDAS"] },
     ]);
   });
 
-  it("acolhimento + validação + autoridade + convite: o acolhimento não é juntado com o elogio da Dra.", () => {
+  it("mais de 6 e o resto não cabe no limite de 1024 da mensagem com botões: a pergunta fica sozinha", () => {
     const saida = normalizarSaidaLead({
       ...base,
-      mensagens: [
-        { texto: "Carla, travar nas reuniões deve incomodar muito." },
-        { texto: "Para falar com segurança, você está no lugar certo: a Dra. Pâmela é expert." },
-        { texto: "Ela é uma profissional renomada." },
-        { texto: "Vamos agendar sua avaliação?", botoes: ["SIM", "TIRAR DÚVIDAS"] },
-      ],
+      mensagens: [...msgs(5), { texto: "a".repeat(1100) }, { texto: "Online ou presencial?", botoes: ["ONLINE", "PRESENCIAL"] }],
     });
-    expect(saida?.mensagens[0].texto).toBe("Carla, travar nas reuniões deve incomodar muito.");
-    expect(saida?.mensagens[1].botoes).toEqual(["SIM", "TIRAR DÚVIDAS"]);
-  });
-
-  it("se o resto não cabe no limite de 1024 da mensagem com botões (textos fixos), a pergunta fica sozinha", () => {
-    const saida = normalizarSaidaLead({
-      ...base,
-      mensagens: [{ texto: "a".repeat(1100) }, { texto: "b".repeat(400) }, { texto: "c".repeat(700) }, { texto: "Online ou presencial?", botoes: ["ONLINE", "PRESENCIAL"] }],
-    });
-    expect(saida?.mensagens.map((m) => m.texto.length)).toEqual([1100 + 400 + 700 + 4, "Online ou presencial?".length]);
-    expect(saida?.mensagens[1].botoes).toEqual(["ONLINE", "PRESENCIAL"]);
-  });
-
-  it("aceita exatamente 2 mensagens sem juntar", () => {
-    expect(normalizarSaidaLead({ ...base, mensagens: msgs(2) })?.mensagens.map((m) => m.texto)).toEqual(["m1", "m2"]);
+    expect(saida?.mensagens[1]).toEqual({ texto: "Online ou presencial?", botoes: ["ONLINE", "PRESENCIAL"] });
   });
 
   it("corpo de mensagem com botões cortado em 1024", () => {
@@ -149,10 +142,18 @@ describe("posição do mídia kit", () => {
     expect(tipos(saida)).toEqual(["m1", "PDF", "m2"]);
   });
 
-  it("formato antigo de 4 mensagens com o PDF no meio → 2 mensagens, PDF antes da última", () => {
-    const m = msgs(4);
-    const saida = normalizarSaidaLead({ ...base, mensagens: [m[0], m[1], { ...m[2], enviarMidiaKitDepois: true }, m[3]] });
-    expect(tipos(saida)).toEqual(["m1", "PDF", "m2\n\nm3\n\nm4"]);
+  it("1ª resposta ao lead em balões: saudação, acolhimento, Dra., PDF, Natal, convite", () => {
+    const saida = normalizarSaidaLead({
+      ...base,
+      mensagens: [
+        { texto: "Oi, Israel! Tudo bem? Me chamo Daiane, sou assistente da Dra. Pâmela Rachid." },
+        { texto: "Israel, rouquidão, ficar sem voz no fim do dia e refluxo incomodam muito." },
+        { texto: "Para cuidar disso, você está no lugar certo. Ela é uma profissional renomada...", enviarMidiaKitDepois: true },
+        { texto: "🎄✨ *ESPECIAL DE NATAL | FONO PÂMELA RACHID* ✨🎄" },
+        { texto: "Vamos agendar sua avaliação?", botoes: ["SIM", "TIRAR DÚVIDAS"] },
+      ],
+    });
+    expect(planejarEnvios(saida!).map((e) => e.tipo)).toEqual(["livre", "livre", "livre", "documento", "livre", "botoes"]);
   });
 
   it("marcada na última mensagem → PDF no fim", () => {
@@ -167,14 +168,15 @@ describe("posição do mídia kit", () => {
       ...base,
       mensagens: [{ ...m[0], enviarMidiaKitDepois: true }, { ...m[1], enviarMidiaKitDepois: true }, m[2]],
     });
-    expect(tipos(saida)).toEqual(["m1", "PDF", "m2\n\nm3"]);
+    expect(tipos(saida)).toEqual(["m1", "PDF", "m2", "m3"]);
   });
 
   it("formato antigo (enviarMidiaKit sem posição) → antes da última mensagem", () => {
     expect(tipos(normalizarSaidaLead({ ...base, enviarMidiaKit: true, mensagens: msgs(3) }))).toEqual([
       "m1",
+      "m2",
       "PDF",
-      "m2\n\nm3",
+      "m3",
     ]);
     expect(tipos(normalizarSaidaLead({ ...base, enviarMidiaKit: true, mensagens: msgs(1) }))).toEqual(["PDF", "m1"]);
     expect(tipos(normalizarSaidaLead({ ...base, enviarMidiaKit: true, mensagens: [] }))).toEqual(["PDF"]);
@@ -710,12 +712,23 @@ describe("sem repetição (§10.33)", () => {
     expect(s.posicaoMidiaKit).toBe(0); // o PDF continua antes do convite
   });
 
-  it("frases curtas e a frase de retorno podem repetir; texto fixo do roteiro não é recortado", () => {
+  it("frases curtas e a frase de retorno podem repetir; texto fixo não é recortado ao meio", () => {
     const fixo = "💳 *Formas de pagamento*\n• *PIX* 💵\n• *Cartão de Crédito* (com acréscimo de juros conforme as parcelas escolhidas, até 12x)";
     const entrada = saida([{ texto: "Que bom! 😊" }, { texto: fixo }]);
-    expect(removerRepeticoesLead(entrada, { textosEnviados: ["Que bom! 😊", fixo], midiaKitJaEnviado: false }).saida).toBe(entrada);
+    // Só uma linha do texto fixo já saiu: ele vai inteiro.
+    const umaLinha = "• *Cartão de Crédito* (com acréscimo de juros conforme as parcelas escolhidas, até 12x)";
+    expect(removerRepeticoesLead(entrada, { textosEnviados: ["Que bom! 😊", umaLinha], midiaKitJaEnviado: false }).saida).toBe(entrada);
     const retorno = saida([{ texto: MENSAGEM_PASSAGEM_HUMANO }]);
     expect(removerRepeticoesLead(retorno, { textosEnviados: [MENSAGEM_PASSAGEM_HUMANO], midiaKitJaEnviado: false }).saida).toBe(retorno);
+  });
+
+  it("texto fixo inteiro já enviado (ex.: Especial de Natal da 1ª resposta) não sai de novo", () => {
+    const natal = "🎄✨ *ESPECIAL DE NATAL | FONO PÂMELA RACHID* ✨🎄\n\nPara fechar o ano cuidando da sua voz, a Avaliação está com um valor especial de Natal: 🎁\nde ~R$ 800,00~ por apenas *R$ 400,00* ❤️\n\n⏳ Promoção válida somente até o dia *23/12/2026*. As vagas são limitadas!";
+    const { saida: s } = removerRepeticoesLead(
+      saida([{ texto: "*Avaliação / Consulta Individual com a Dra. Pâmela* 🎙️\n\nA Dra. Pâmela realiza apenas avaliação individual.\n\n⏱ *Duração máxima da avaliação: 1h30*" }, { texto: natal }, { texto: "Online ou presencial?", botoes: ["ONLINE", "PRESENCIAL"] }]),
+      { textosEnviados: [natal], midiaKitJaEnviado: true }
+    );
+    expect(s.mensagens.map((m) => m.texto.slice(0, 12))).toEqual(["*Avaliação /", "Online ou pr"]);
   });
 
   it("compara sem acento, emoji e pontuação", () => {
@@ -730,11 +743,11 @@ describe("sem repetição (§10.33)", () => {
 describe("prompt do lead: 2 mensagens, sem repetir, sem inventar (§10.33)", () => {
   const prompt = carregarPromptPlanilha();
 
-  it("no máximo 2 mensagens, lendo todas as mensagens seguidas e respondendo primeiro a pergunta", () => {
-    expect(prompt).toContain("**No máximo 2 mensagens por resposta.**");
+  it("uma ideia por mensagem, lendo todas as mensagens seguidas e respondendo primeiro a pergunta", () => {
+    expect(prompt).toContain("**Uma ideia por mensagem**");
+    expect(prompt).toContain("**A mensagem com botões é sempre a última da resposta.** O PDF sempre sai antes dela.");
     expect(prompt).toContain("**Responda primeiro o que ela perguntou**");
-    expect(prompt).not.toMatch(/no máximo 5 mensagens/);
-    expect(prompt).toContain("etapas 8 a 14: são exatamente 2 mensagens");
+    expect(prompt).not.toMatch(/No máximo 2 mensagens/);
   });
 
   it("apresentação da Dra. e mídia kit uma vez só por conversa", () => {
@@ -799,5 +812,173 @@ describe("prompt do lead: queixa de saúde ligada à voz não passa para humano"
   it("várias queixas em mensagens separadas: citar todas; resposta interrompida: continuar", () => {
     expect(prompt).toContain("cite todas, com as palavras dela");
     expect(prompt).toContain("continue o roteiro de onde parou");
+  });
+});
+
+describe("balões separados do lead (§10.34)", () => {
+  const saida = (mensagens: { texto: string; botoes?: string[] }[], posicaoMidiaKit: number | null = null): SaidaLead => ({
+    mensagens: mensagens.map((m) => ({ texto: m.texto, botoes: m.botoes ?? [] })),
+    posicaoMidiaKit,
+    passarParaHumano: null,
+    encerrar: false,
+  });
+
+  it("\"digitando\": padrão 2 a 6 s; WHATSAPP_IA_DIGITANDO_SEGUNDOS \"min-max\" muda; inválido volta ao padrão; cada valor entre 1 e 8 s", () => {
+    expect(faixaDigitandoLeadMs({})).toEqual({ minMs: 2000, maxMs: 6000 });
+    expect(faixaDigitandoLeadMs({ WHATSAPP_IA_DIGITANDO_SEGUNDOS: "1,5-4" })).toEqual({ minMs: 1500, maxMs: 4000 });
+    expect(faixaDigitandoLeadMs({ WHATSAPP_IA_DIGITANDO_SEGUNDOS: "0-20" })).toEqual({ minMs: 1000, maxMs: 8000 });
+    expect(faixaDigitandoLeadMs({ WHATSAPP_IA_DIGITANDO_SEGUNDOS: "5-2" })).toEqual({ minMs: 2000, maxMs: 6000 });
+    expect(faixaDigitandoLeadMs({ WHATSAPP_IA_DIGITANDO_SEGUNDOS: "3" })).toEqual({ minMs: 2000, maxMs: 6000 });
+  });
+
+  it("pausa proporcional ao próximo texto, dentro da faixa; PDF 3 s", () => {
+    const faixa = { minMs: 2000, maxMs: 6000 };
+    expect(tempoDigitacaoMs({ tipo: "livre", texto: "Oi!" }, faixa)).toBe(2000);
+    expect(tempoDigitacaoMs({ tipo: "livre", texto: "a".repeat(100) }, faixa)).toBe(4500);
+    expect(tempoDigitacaoMs({ tipo: "livre", texto: "a".repeat(1000) }, faixa)).toBe(6000);
+    expect(tempoDigitacaoMs({ tipo: "documento" }, faixa)).toBe(3000);
+    // Sem faixa: a de sempre (modo paciente), até 7 s.
+    expect(tempoDigitacaoMs({ tipo: "livre", texto: "a".repeat(1000) })).toBe(7000);
+  });
+
+  it("o PDF nunca sai depois do convite com botões", () => {
+    const s = saida([{ texto: "Dra." }, { texto: "Vamos agendar?", botoes: ["SIM"] }, { texto: "Qualquer coisa, estou aqui" }], 3);
+    expect(planejarEnvios(s).map((e) => (e.tipo === "documento" ? "PDF" : e.texto))).toEqual([
+      "Dra.",
+      "PDF",
+      "Vamos agendar?",
+      "Qualquer coisa, estou aqui",
+    ]);
+    // Sem botões, o PDF fica onde foi pedido.
+    expect(planejarEnvios(saida([{ texto: "a" }, { texto: "b" }], 2)).map((e) => e.tipo)).toEqual(["livre", "livre", "documento"]);
+  });
+
+  it("nunca abre com \"Entendi\": a palavra sai e a frase continua", () => {
+    const s = semAberturaEntendi(
+      saida(
+        [
+          { texto: "Entendi que você está com rouquidão e fica sem voz no fim do dia." },
+          { texto: "Israel, entendi: rouquidão e refluxo." },
+          { texto: "Entendi perfeitamente! Para cuidar disso, você está no lugar certo." },
+          { texto: "Entendi." },
+          { texto: "Entendimento é tudo." },
+          { texto: "Vamos agendar?", botoes: ["SIM"] },
+        ],
+        4
+      )
+    );
+    expect(s.mensagens.map((m) => m.texto)).toEqual([
+      "Você está com rouquidão e fica sem voz no fim do dia.",
+      "Israel, rouquidão e refluxo.",
+      "Para cuidar disso, você está no lugar certo.",
+      "Entendimento é tudo.",
+      "Vamos agendar?",
+    ]);
+    expect(s.posicaoMidiaKit).toBe(3); // a mensagem "Entendi." sumiu antes do PDF
+    const sem = saida([{ texto: "Oi, Israel!" }]);
+    expect(semAberturaEntendi(sem)).toBe(sem);
+  });
+
+  it("Especial de Natal só até 23/12/2026 (horário de São Paulo)", () => {
+    expect(promocaoNatalVigente(new Date("2026-12-24T02:59:00Z"))).toBe(true); // 23/12 23h59 em SP
+    expect(promocaoNatalVigente(new Date("2026-12-24T03:00:00Z"))).toBe(false); // 24/12 0h em SP
+    const natal = saida([{ texto: "Dra." }, { texto: "🎄✨ *ESPECIAL DE NATAL | FONO PÂMELA RACHID* ✨🎄" }, { texto: "Vamos agendar?", botoes: ["SIM"] }], 1);
+    expect(semPromocaoVencida(natal, new Date("2026-12-23T15:00:00Z"))).toBe(natal);
+    const depois = semPromocaoVencida(natal, new Date("2026-12-24T15:00:00Z"));
+    expect(depois.mensagens.map((m) => m.texto)).toEqual(["Dra.", "Vamos agendar?"]);
+    expect(depois.posicaoMidiaKit).toBe(1);
+  });
+});
+
+describe("prompt do lead: balões e palavras da pessoa (§10.34)", () => {
+  const prompt = carregarPromptPlanilha();
+
+  it("ordem da 1ª resposta: saudação, acolhimento, Dra., PDF, Natal (até 23/12), convite por último", () => {
+    for (const trecho of [
+      "(a) saudação e apresentação",
+      "(b) o acolhimento, em 1 frase, citando todas as queixas com as palavras da pessoa",
+      "(c) a validação da etapa 4 e a autoridade da etapa 5",
+      "(d) o PDF",
+      "(e) o texto fixo da promoção vigente (Especial de Natal), só se a data de hoje for até 23/12/2026",
+      "(f) o convite \"Vamos agendar sua avaliação?\" com os botões SIM / TIRAR DÚVIDAS, sempre a última.",
+    ]) {
+      expect(prompt).toContain(trecho);
+    }
+    const ordem = ["(a) saudação", "(b) o acolhimento", "(c) a validação", "(d) o PDF", "(e) o texto fixo", "(f) o convite"].map((t) => prompt.indexOf(t));
+    expect([...ordem].sort((x, y) => x - y)).toEqual(ordem);
+  });
+
+  it("usar as palavras da pessoa e nunca começar com \"Entendi\"", () => {
+    expect(prompt).toContain("**Use as palavras da pessoa, sem trocar nem generalizar.**");
+    expect(prompt).toContain('nunca "ficar sem voz durante o dia"');
+    expect(prompt).toContain('**Nunca comece uma mensagem com "Entendi"**');
+  });
+});
+
+describe("bloco da apresentação (§10.34)", () => {
+  const s = (mensagens: { texto: string; botoes?: string[] }[], posicaoMidiaKit: number | null): SaidaLead => ({
+    mensagens: mensagens.map((m) => ({ texto: m.texto, botoes: m.botoes ?? [] })),
+    posicaoMidiaKit,
+    passarParaHumano: null,
+    encerrar: false,
+  });
+  const ordem = (x: SaidaLead) => planejarEnvios(x).map((e) => (e.tipo === "documento" ? "PDF" : e.texto));
+
+  it("o texto da promoção sai do prompt (bloco \"Promoção vigente\"), com \\n ou \\r\\n", () => {
+    const prompt = carregarPromptPlanilha();
+    const promo = textoFixoDoPrompt(prompt, "Promoção vigente");
+    expect(promo).toMatch(/^🎄✨ \*ESPECIAL DE NATAL \| FONO PÂMELA RACHID\* ✨🎄/);
+    expect(promo).toContain("*R$ 400,00*");
+    expect(textoFixoDoPrompt(prompt.replace(/\r?\n/g, "\r\n"), "Promoção vigente")).toBe(promo);
+    expect(textoFixoDoPrompt(prompt.replace(/\r\n/g, "\n"), "Promoção vigente")).toBe(promo);
+    expect(textoFixoDoPrompt(prompt, "Não existe")).toBeNull();
+  });
+
+  it("PDF depois da autoridade; promoção pendente entra antes do convite", () => {
+    const x = ajustarBlocoApresentacao(
+      s([{ texto: "Oi" }, { texto: "Dra." }, { texto: "Ela é uma profissional renomada." }, { texto: "Vamos?", botoes: ["SIM"] }], 2),
+      { promocao: "NATAL" }
+    );
+    expect(ordem(x)).toEqual(["Oi", "Dra.", "Ela é uma profissional renomada.", "PDF", "NATAL", "Vamos?"]);
+  });
+
+  it("sem PDF na resposta ou promoção já mandada pela IA: nada muda", () => {
+    const semPdf = s([{ texto: "Qual a sua dúvida?" }], null);
+    expect(ajustarBlocoApresentacao(semPdf, { promocao: "NATAL" })).toBe(semPdf);
+    const comNatal = s([{ texto: "Dra. Ela é uma profissional renomada." }, { texto: "🎄 ESPECIAL DE NATAL" }, { texto: "Vamos?", botoes: ["SIM"] }], 1);
+    expect(ajustarBlocoApresentacao(comNatal, { promocao: "NATAL" })).toBe(comNatal);
+  });
+});
+
+describe("frase da autoridade no bloco da apresentação (§10.34)", () => {
+  const s = (mensagens: { texto: string; botoes?: string[] }[], posicaoMidiaKit: number | null): SaidaLead => ({
+    mensagens: mensagens.map((m) => ({ texto: m.texto, botoes: m.botoes ?? [] })),
+    posicaoMidiaKit,
+    passarParaHumano: null,
+    encerrar: false,
+  });
+  const prompt = carregarPromptPlanilha();
+  const agora = new Date("2026-12-21T04:00:00Z");
+
+  it("é a mesma frase do prompt", () => {
+    expect(prompt).toContain(`"${FRASE_AUTORIDADE_DRA}"`);
+  });
+
+  it("IA esqueceu: entra no fim do balão (c), antes do PDF; Natal antes do convite", () => {
+    const x = ajustesBaloesLead(
+      s([{ texto: "Oi, Israel!" }, { texto: "Você está no lugar certo." }, { texto: "Vamos agendar?", botoes: ["SIM"] }], 2),
+      { agora, textosEnviados: [], prompt }
+    );
+    const envios = planejarEnvios(x).map((e) => (e.tipo === "documento" ? "PDF" : /ESPECIAL DE NATAL/.test(e.texto) ? "NATAL" : e.texto.slice(0, 25)));
+    expect(envios).toEqual(["Oi, Israel!", "Você está no lugar certo.", "PDF", "NATAL", "Vamos agendar?"]);
+    expect(x.mensagens[1].texto).toBe(`Você está no lugar certo. ${FRASE_AUTORIDADE_DRA}`);
+  });
+
+  it("já enviada na conversa ou sem PDF nesta resposta: não entra", () => {
+    const comPdf = s([{ texto: "Você está no lugar certo." }, { texto: "Vamos agendar?", botoes: ["SIM"] }], 1);
+    const jaFoi = ajustesBaloesLead(comPdf, { agora, textosEnviados: [FRASE_AUTORIDADE_DRA], prompt });
+    expect(jaFoi.mensagens.map((m) => m.texto).join(" ")).not.toContain("renomada");
+    const semPdf = s([{ texto: "Qual a sua dúvida?" }], null);
+    expect(ajustesBaloesLead(semPdf, { agora, textosEnviados: [], prompt })).toBe(semPdf);
   });
 });

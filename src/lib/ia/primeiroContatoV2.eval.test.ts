@@ -94,7 +94,9 @@ describe.skipIf(!ativo)("primeiro_contato_lead_v2 (IA de verdade)", () => {
   it("resposta com a queixa → bloco 4 a 7 ligado ao objetivo, sem perguntar a queixa de novo", { timeout: 60_000 }, async () => {
     const { mensagens, midiaKit, final } = await responderLead("Fico rouca no fim do dia, dou aula o dia todo.");
     semRepetirAQueixa(mensagens);
-    expect(mensagens[0]).toMatch(ELOGIO_DRA); // sem nada pessoal: validação logo de cara
+    // Balões separados (§10.34): (b) acolhimento citando a queixa e (c) a Dra. logo depois.
+    expect(mensagens.slice(0, 2).join("\n")).toMatch(ELOGIO_DRA);
+    for (const m of mensagens) expect(m).not.toMatch(/^\s*entendi/i);
     expect(mensagens.join("\n")).toMatch(/(aula|dia todo|rouc)/i);
     expect(midiaKit).toBe(true);
     expect(mensagens[mensagens.length - 1]).toMatch(/agendar sua avalia/i);

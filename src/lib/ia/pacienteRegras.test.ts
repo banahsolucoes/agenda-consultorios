@@ -238,7 +238,7 @@ describe("prompts: acolhimento", () => {
       const p = lerPrompt(arquivo);
       expect(p).toContain(SECAO);
       expect(p).toMatch(/perda, a morte de alguém, doença, a idade, insegurança, frustração, medo/);
-      expect(p).toMatch(/a PRIMEIRA mensagem da sua resposta é só de acolhimento/);
+      expect(p).toMatch(/a PRIMEIRA mensagem da sua resposta( \(depois da saudação, se houver\))? é só de acolhimento/);
       expect(p).toMatch(/Comece pelo (primeiro )?nome da pessoa/);
       expect(p).toMatch(/Reconheça com as suas palavras o que ela contou/);
       expect(p).toMatch(/não fale da Dra\. Pâmela/);
@@ -271,7 +271,8 @@ describe("prompts: acolhimento", () => {
 
   it("modo lead: acolhimento é a 1ª mensagem do bloco 4–7 e a validação se liga ao objetivo", () => {
     const p = lerPrompt("lead-consultorio.md");
-    expect(p).toContain("(1) o acolhimento (veja \"Acolhimento\"), marcado com `enviarMidiaKitDepois`, e (2) validação, autoridade e o convite");
+    expect(p).toContain("(b) o acolhimento, em 1 frase, citando todas as queixas com as palavras da pessoa");
+    expect(p).toContain("(c) a validação da etapa 4 e a autoridade da etapa 5");
     expect(p).toContain("**4. Validação** (sempre com as suas palavras, ligada ao que a pessoa contou)");
     expect(p).toContain("citando esse objetivo com as palavras dela");
     expect(p).toContain("Emendar elogio da Dra. Pâmela na mesma mensagem do acolhimento.");

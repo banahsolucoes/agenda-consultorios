@@ -115,7 +115,8 @@ describe.skipIf(!ativo)("acolhimento (IA de verdade)", () => {
     expect(primeira).not.toMatch(ELOGIO_DRA);
     expect(primeira.length).toBeLessThan(400);
     semAberturaFixa(mensagens);
-    for (const m of mensagens) expect(m).not.toMatch(DIAGNOSTICO_OU_PROMESSA);
+    // O texto fixo do Especial de Natal ("garantir a reserva") não conta.
+    for (const m of mensagens.filter((t) => !/ESPECIAL DE NATAL/.test(t))) expect(m).not.toMatch(DIAGNOSTICO_OU_PROMESSA);
 
     // A apresentação da Dra. vem depois e se liga ao objetivo (cantar/igreja).
     const apresentacao = resto.find((m) => ELOGIO_DRA.test(m));

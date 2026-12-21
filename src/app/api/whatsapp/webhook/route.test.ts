@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- payloads da Meta e Prisma falso nos testes */
 import crypto from "node:crypto";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { FRASE_AUTORIDADE_DRA } from "@/lib/ia/leadRegras";
 import { criarPrismaMemoria } from "./prismaMemoria.testeUtil";
 
 // Webhook → IA lead/paciente de ponta a ponta, com banco em memória
@@ -136,6 +137,7 @@ const entradas = () => banco.prisma.mensagemWhatsapp.linhas.filter((m: any) => m
 
 beforeEach(() => {
   vi.clearAllMocks();
+  anthropic.create.mockReset(); // descarta respostas "Once" que sobraram de outro teste
   tarefas.lista = [];
   banco.prisma = criarPrismaMemoria();
   banco.prisma.canalWhatsApp.linhas.push({
@@ -375,6 +377,9 @@ describe("caso de 21/12 (número de teste, rouquidão + sem voz + refluxo)", () 
   }
 
   it("como LEAD: uma resposta só, com as 3 mensagens, que segue o roteiro sem passar para humano", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-21T04:00:20Z")); // Especial de Natal valendo
+    onTestFinished(() => void vi.useRealTimers());
     anthropic.create.mockResolvedValue({
       stop_reason: "end_turn",
       content: [{ type: "text", text: JSON.stringify({
@@ -389,7 +394,12 @@ describe("caso de 21/12 (número de teste, rouquidão + sem voz + refluxo)", () 
     expect(chamada.system).toContain("Instruções da IA — modo LEAD");
     expect(chamada.system).toContain("**Queixa de saúde ligada à voz**");
     expect(ultimaFalaDaPessoa(0).content).toBe(TRES.join("\n"));
-    expect(enviados()).toEqual([VALIDACAO, CONVITE]);
+    // A IA não mandou o Especial de Natal: a plataforma insere antes do convite (§10.34).
+    const textos = enviados();
+    // E a frase da autoridade, que a IA esqueceu, entra antes do PDF.
+    expect(textos[0]).toBe(`${VALIDACAO} ${FRASE_AUTORIDADE_DRA}`);
+    expect(textos[1]).toMatch(/^🎄✨ \*ESPECIAL DE NATAL/);
+    expect(textos[2]).toBe(CONVITE);
     expect(envio.enviarDocumento).toHaveBeenCalledTimes(1);
     expect(conversa().estado).toBe("aberta");
   });
@@ -447,5 +457,185 @@ describe("caso de 21/12 (número de teste, rouquidão + sem voz + refluxo)", () 
 
     expect(anthropic.create).toHaveBeenCalledTimes(1);
     expect(anthropic.create.mock.calls[0][0].system).toContain("Instruções da IA — modo LEAD");
+  });
+});
+
+describe("lead em balões separados (§10.34)", () => {
+  // Os testes que dependem do Natal fixam a data (21/12 ou 24/12) e voltam ao relógio real no fim.
+  afterEach(() => vi.useRealTimers());
+  const TRES = ["OI, tenho rouquidão", "Fico sem voz no fim do dia", "também tenho refluxo"];
+  const A = "Oi, Israel! Tudo bem? Me chamo Daiane, sou assistente da Dra. Pâmela Rachid.";
+  const B = "Israel, rouquidão, ficar sem voz no fim do dia e ainda o refluxo incomodam bastante.";
+  const C =
+    "Para cuidar disso, você está no lugar certo: a Dra. Pâmela é expert em Comunicação e Voz profissional. Ela é uma profissional renomada, que possui metodologia e protocolos em Voz Profissional e Comunicação protegidos por direitos autorais, tamanha a satisfação de seus clientes.";
+  const E =
+    "🎄✨ *ESPECIAL DE NATAL | FONO PÂMELA RACHID* ✨🎄\n\nPara fechar o ano cuidando da sua voz, a Avaliação está com um valor especial de Natal: 🎁\nde ~R$ 800,00~ por apenas *R$ 400,00* ❤️\n\n⏳ Promoção válida somente até o dia *23/12/2026*. As vagas são limitadas!";
+  const F = "O próximo passo é a avaliação com a Dra. Pâmela, pra chegarmos exatamente no que a sua voz precisa. Vamos agendar sua avaliação?";
+
+  function primeiraResposta(extra: { abrirComEntendi?: boolean } = {}) {
+    return {
+      stop_reason: "end_turn",
+      content: [{ type: "text", text: JSON.stringify({
+        mensagens: [
+          { texto: A, botoes: [] },
+          { texto: extra.abrirComEntendi ? `Entendi que ${B.charAt(0).toLowerCase()}${B.slice(1)}` : B, botoes: [] },
+          { texto: C, botoes: [], enviarMidiaKitDepois: true },
+          { texto: E, botoes: [] },
+          { texto: F, botoes: ["SIM", "TIRAR DÚVIDAS"] },
+        ],
+        passarParaHumano: null, encerrar: false, acolhimentoTriste: false,
+      }) }],
+    };
+  }
+
+  // Ordem de tudo que sai para a Meta: "digitando", textos, PDF e botões.
+  function registrarOrdem() {
+    const ordem: string[] = [];
+    let n = 0;
+    const ok = async () => ({ sucesso: true, wamid: `wamid.ord${++n}` });
+    envio.enviarDigitando.mockImplementation(async () => void ordem.push("digitando"));
+    envio.enviarMensagemLivre.mockImplementation(async (_t: string, texto: string) => (ordem.push(texto.slice(0, 20)), ok()));
+    envio.enviarBotoes.mockImplementation(async (_t: string, texto: string) => (ordem.push(`[botões] ${texto.slice(0, 20)}`), ok()));
+    envio.enviarDocumento.mockImplementation(async () => (ordem.push("[PDF]"), ok()));
+    return ordem;
+  }
+
+  async function mandarAsTres() {
+    for (const [i, t] of TRES.entries()) {
+      if (i) await esperar(12);
+      await postar(payloadMensagens([texto(t)]));
+    }
+    await terminarTarefas();
+  }
+
+  it("1ª resposta: saudação, acolhimento, Dra., PDF com legenda, Natal e convite por último, cada um com \"digitando\" antes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-21T04:00:20Z"));
+    try {
+      const ordem = registrarOrdem();
+      anthropic.create.mockResolvedValue(primeiraResposta());
+      await mandarAsTres();
+
+      expect(anthropic.create).toHaveBeenCalledTimes(1);
+      expect(ordem).toEqual([
+        "digitando", A.slice(0, 20),
+        "digitando", B.slice(0, 20),
+        "digitando", C.slice(0, 20),
+        "digitando", "[PDF]",
+        "digitando", E.slice(0, 20),
+        "digitando", `[botões] ${F.slice(0, 20)}`,
+      ]);
+      expect(envio.enviarDocumento.mock.calls[0][4]).toBe("Esse é o material de apresentação da Dra. Pâmela Rachid.");
+      expect(conversa().estado).toBe("aberta");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("depois de 23/12 o Especial de Natal não sai, mesmo que a IA mande", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-24T15:00:00Z"));
+    try {
+      const ordem = registrarOrdem();
+      anthropic.create.mockResolvedValue(primeiraResposta());
+      await mandarAsTres();
+      expect(ordem.filter((o) => o !== "digitando")).toEqual([A.slice(0, 20), B.slice(0, 20), C.slice(0, 20), "[PDF]", `[botões] ${F.slice(0, 20)}`]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("mensagem nunca começa com \"Entendi\"", async () => {
+    anthropic.create.mockResolvedValue(primeiraResposta({ abrirComEntendi: true }));
+    await mandarAsTres();
+    expect(enviados()).toContain(B);
+    for (const t of enviados()) expect(t).not.toMatch(/^\s*entendi/i);
+  });
+
+  it("a pessoa escreve entre o balão (c) e o PDF (d): nada mais sai e a conversa é reprocessada com tudo", async () => {
+    const ordem = registrarOrdem();
+    const nova = "vcs atendem online?";
+    anthropic.create
+      .mockResolvedValueOnce(primeiraResposta())
+      .mockResolvedValueOnce(respostaIa([{ texto: "Atendemos online, para qualquer lugar do Brasil." }, { texto: F, botoes: ["SIM", "TIRAR DÚVIDAS"] }]));
+    let escreveu: Promise<unknown> | null = null;
+    envio.enviarMensagemLivre.mockImplementation(async (_t: string, t: string) => {
+      ordem.push(t.slice(0, 20));
+      if (t === C && !escreveu) {
+        escreveu = esperar(5).then(() => postar(payloadMensagens([texto(nova)])));
+        await escreveu;
+      }
+      return { sucesso: true, wamid: `wamid.c${t.length}` };
+    });
+    await mandarAsTres();
+
+    expect(anthropic.create).toHaveBeenCalledTimes(2);
+    // 1ª resposta parou depois do (c): sem PDF, sem Natal, sem convite.
+    const primeira = ordem.slice(0, ordem.indexOf(C.slice(0, 20)) + 1).filter((o) => o !== "digitando");
+    expect(primeira).toEqual([A.slice(0, 20), B.slice(0, 20), C.slice(0, 20)]);
+    // A 2ª leu as 3 mensagens, os balões que saíram e a pergunta nova, por último.
+    const turnos = anthropic.create.mock.calls[1][0].messages;
+    expect(turnos).toEqual([
+      { role: "user", content: TRES.join("\n") },
+      { role: "assistant", content: [A, B, C].join("\n") },
+      { role: "user", content: nova },
+    ]);
+    expect(anthropic.create.mock.calls[1][0].system).toContain("Sua resposta anterior ficou pela metade");
+    expect(envio.enviarBotoes).toHaveBeenCalledTimes(1); // só o convite da 2ª resposta
+  });
+});
+
+describe("bloco da apresentação: a plataforma garante a ordem (§10.34)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-21T04:00:20Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("IA pôs \"profissional renomada\" depois do PDF e esqueceu o Natal: PDF vai depois da autoridade e o Natal entra antes do convite", async () => {
+    const ordem: string[] = [];
+    envio.enviarMensagemLivre.mockImplementation(async (_t: string, t: string) => (ordem.push(t.slice(0, 18)), { sucesso: true, wamid: `w${ordem.length}` }));
+    envio.enviarBotoes.mockImplementation(async (_t: string, t: string) => (ordem.push(`[botões] ${t.slice(0, 10)}`), { sucesso: true, wamid: `w${ordem.length}` }));
+    envio.enviarDocumento.mockImplementation(async () => (ordem.push("[PDF]"), { sucesso: true, wamid: `w${ordem.length}` }));
+    anthropic.create.mockResolvedValue({
+      stop_reason: "end_turn",
+      content: [{ type: "text", text: JSON.stringify({
+        mensagens: [
+          { texto: "Oi, Israel! Tudo bem?", botoes: [] },
+          { texto: "Para cuidar disso, você está no lugar certo.", botoes: [], enviarMidiaKitDepois: true },
+          { texto: "Ela é uma profissional renomada, que possui metodologia própria.", botoes: [] },
+          { texto: "Vamos agendar sua avaliação?", botoes: ["SIM", "TIRAR DÚVIDAS"] },
+        ],
+        passarParaHumano: null, encerrar: false, acolhimentoTriste: false,
+      }) }],
+    });
+    await postar(payloadMensagens([texto("tenho rouquidão")]));
+    await terminarTarefas();
+
+    expect(ordem).toEqual([
+      "Oi, Israel! Tudo b",
+      "Para cuidar disso,",
+      "Ela é uma profissi",
+      "[PDF]",
+      "🎄✨ *ESPECIAL DE N",
+      "[botões] Vamos agen",
+    ]);
+  });
+
+  it("Natal já enviado na conversa: não entra de novo", async () => {
+    anthropic.create
+      .mockResolvedValueOnce(respostaIa([{ texto: "🎄✨ *ESPECIAL DE NATAL | FONO PÂMELA RACHID* ✨🎄" }, { texto: "Qual é a sua queixa?" }]))
+      .mockResolvedValueOnce({
+        stop_reason: "end_turn",
+        content: [{ type: "text", text: JSON.stringify({
+          mensagens: [{ texto: "Você está no lugar certo.", botoes: [], enviarMidiaKitDepois: true }, { texto: "Vamos agendar?", botoes: ["SIM"] }],
+          passarParaHumano: null, encerrar: false, acolhimentoTriste: false,
+        }) }],
+      });
+    await postar(payloadMensagens([texto("quanto custa?")]));
+    await terminarTarefas();
+    await postar(payloadMensagens([texto("tenho rouquidão")]));
+    await terminarTarefas();
+    expect(enviados().filter((t) => /ESPECIAL DE NATAL/.test(t))).toHaveLength(1);
   });
 });
