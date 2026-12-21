@@ -58,13 +58,24 @@ async function gravarNoHistorico(c: CanalCurso, telefone: string, waId: string |
   }
 }
 
-export function textoAvisoVenda(a: { nome: string; email: string; telefone: string }): string {
+// kiwify: "zap" = o Zap aceitou os dados; "falhou" = o Zap deu erro;
+// "manual" = sem Zap configurado. Em todos os casos o aviso sai, para a equipe
+// conferir ou liberar na mão (ex.: o Zap parou porque o plano venceu).
+export function textoAvisoVenda(
+  a: { nome: string; email: string; telefone: string },
+  kiwify: "zap" | "falhou" | "manual" = "manual"
+): string {
+  const linhaKiwify = {
+    zap: "Acesso enviado para a Kiwify pelo Zapier. Confira se o aluno aparece lá.",
+    falhou: "O Zapier deu erro: libere o acesso na Kiwify com esse e-mail.",
+    manual: "Libere o acesso na Kiwify com esse e-mail.",
+  }[kiwify];
   return [
     "🎉 Nova venda do Voz Exponencial",
     `Nome: ${a.nome}`,
     `E-mail: ${a.email}`,
     `WhatsApp: ${formatarTelefoneExibicao(a.telefone)}`,
-    "Libere o acesso na Kiwify com esse e-mail.",
+    linhaKiwify,
   ].join("\n");
 }
 
@@ -77,7 +88,9 @@ export async function aposPagamentoConfirmado(alunoId: string, env: Env = proces
   // Kiwify não tem API pública de matrícula: se houver um Zap ("Webhooks by
   // Zapier" → Kiwify "Add Student to Members Area"), manda os dados para ele.
   const urlKiwify = env.CURSO_KIWIFY_WEBHOOK_URL?.trim();
+  let kiwify: "zap" | "falhou" | "manual" = "manual";
   if (urlKiwify) {
+    kiwify = "falhou";
     try {
       const r = await fetch(urlKiwify, {
         method: "POST",
@@ -85,13 +98,14 @@ export async function aposPagamentoConfirmado(alunoId: string, env: Env = proces
         body: JSON.stringify({ nome: aluno.nome, email: aluno.email, telefone: aluno.telefone, pedido: aluno.pedido }),
         signal: AbortSignal.timeout(10_000),
       });
-      if (!r.ok) console.error("[curso] webhook da Kiwify respondeu erro", { status: r.status, pedido: aluno.pedido });
+      if (r.ok) kiwify = "zap";
+      else console.error("[curso] webhook da Kiwify respondeu erro", { status: r.status, pedido: aluno.pedido });
     } catch (erro) {
       console.error("[curso] falha ao chamar o webhook da Kiwify", { pedido: aluno.pedido, erro: String(erro) });
     }
   }
 
-  await enviarAvisoEquipe(textoAvisoVenda(aluno), env).catch((erro) =>
+  await enviarAvisoEquipe(textoAvisoVenda(aluno, kiwify), env).catch((erro) =>
     console.error("[curso] falha no aviso de venda à equipe", String(erro))
   );
 
