@@ -133,9 +133,9 @@ describe("bloco de dados do paciente", () => {
 });
 
 describe("normalizarSaidaPaciente", () => {
-  it("valida, apara e limita a 3 mensagens; vazia = não responder", () => {
+  it("valida, apara e limita a 2 mensagens (as anteriores à última viram uma); vazia = não responder", () => {
     expect(normalizarSaidaPaciente('{"mensagens":[" a ","","b","c","d"],"passarParaHumano":null}')).toEqual({
-      mensagens: ["a", "b", "c"],
+      mensagens: ["a\n\nb\n\nc", "d"],
       passarParaHumano: null,
       acolhimentoTriste: false,
     });
@@ -182,9 +182,9 @@ describe("travas do modo paciente", () => {
     expect(r.saida.passarParaHumano).toEqual({ resumo: "quer remarcar" });
   });
 
-  it("encaminhamento com 3 mensagens: a frase entra no lugar da última", () => {
-    const r = aplicarTravasPaciente(s(["a", "b", "c"], "x"));
-    expect(r.saida.mensagens).toEqual(["a", "b", FRASE_ENCAMINHAR]);
+  it("encaminhamento com 2 mensagens: a frase entra no lugar da última", () => {
+    const r = aplicarTravasPaciente(s(["a", "b"], "x"));
+    expect(r.saida.mensagens).toEqual(["a", FRASE_ENCAMINHAR]);
   });
 
   it("frase dita sem a passagem: passa para humano mesmo assim", () => {
@@ -271,8 +271,7 @@ describe("prompts: acolhimento", () => {
 
   it("modo lead: acolhimento é a 1ª mensagem do bloco 4–7 e a validação se liga ao objetivo", () => {
     const p = lerPrompt("lead-consultorio.md");
-    expect(p).toContain("a primeira mensagem desse bloco é o acolhimento");
-    expect(p).toContain("(o bloco fica com 5 mensagens)");
+    expect(p).toContain("(1) o acolhimento (veja \"Acolhimento\"), marcado com `enviarMidiaKitDepois`, e (2) validação, autoridade e o convite");
     expect(p).toContain("**4. Validação** (sempre com as suas palavras, ligada ao que a pessoa contou)");
     expect(p).toContain("citando esse objetivo com as palavras dela");
     expect(p).toContain("Emendar elogio da Dra. Pâmela na mesma mensagem do acolhimento.");

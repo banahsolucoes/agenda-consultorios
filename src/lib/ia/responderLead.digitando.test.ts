@@ -16,6 +16,13 @@ const envio = vi.hoisted(() => ({
 const anthropic = vi.hoisted(() => ({ create: vi.fn() }));
 
 vi.mock("@/lib/prisma", () => ({ prisma }));
+// Espera, rajada e trava da conversa (§10.33) testadas em filaResposta.test.ts
+// e no webhook; aqui a vez é dada na hora e ninguém escreve durante o envio.
+const fila = vi.hoisted(() => ({ aguardarVezDeResponder: vi.fn(), chegouMensagemNova: vi.fn(), liberarTrava: vi.fn() }));
+vi.mock("@/lib/ia/filaResposta", async (original) => ({
+  ...(await original<typeof import("@/lib/ia/filaResposta")>()),
+  ...fila,
+}));
 vi.mock("@/lib/whatsapp/enviarMensagem", () => envio);
 vi.mock("@/lib/ia/responderWhatsapp", () => ({ MODELO: "modelo-teste", enviarNotificacaoHumano: vi.fn() }));
 vi.mock("@anthropic-ai/sdk", () => ({
@@ -36,6 +43,8 @@ const params = { conversaId: "c1", mensagemId: "e1", wamidEntrada: "wamid.e1", t
 
 beforeEach(() => {
   vi.clearAllMocks();
+  fila.aguardarVezDeResponder.mockResolvedValue({ dono: "d1" });
+  fila.chegouMensagemNova.mockResolvedValue(false);
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.stubEnv("WHATSAPP_IA_LEAD_ATIVA", "true");
   vi.stubEnv("WHATSAPP_IA_ATIVA", "");
@@ -53,7 +62,7 @@ describe("responderMensagemLead: digitando", () => {
   });
 
   it("chegou outra mensagem (rajada): nenhum \"digitando\" para esta", async () => {
-    prisma.mensagemWhatsapp.findFirst.mockResolvedValue({ id: "e2" });
+    fila.aguardarVezDeResponder.mockResolvedValue({ desistiu: "mensagem_mais_nova" });
     await responderMensagemLead(params);
     expect(envio.enviarDigitando).not.toHaveBeenCalled();
   });

@@ -447,6 +447,11 @@ model ConversaWhatsapp {
   // histórico, mas as travas das IAs (equipe nas últimas 24h, encaminhamento
   // pendente) e o histórico enviado à IA passam a começar aqui.
   zeradoEm           DateTime?
+  // Trava da resposta da IA lead/paciente (2026-12-21, ARCHITECTURE.md §10.33):
+  // um processamento por conversa. iaProcessandoPor = id do processamento que
+  // está respondendo; trava com mais de 6 min é considerada abandonada.
+  iaProcessandoEm    DateTime?
+  iaProcessandoPor   String?
 
   clinica       Clinica            @relation(fields: [clinicaId], references: [id])
   paciente      Paciente?          @relation(fields: [pacienteId], references: [id])

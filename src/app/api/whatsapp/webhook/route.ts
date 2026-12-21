@@ -8,6 +8,7 @@ import { processarComandoEquipe } from "@/lib/ia/comandoEquipe";
 import { MODO_EQUIPE, ehNumeroEquipe, ehTextoComandoEquipe } from "@/lib/whatsapp/comandoEquipe";
 import { decidirModoPaciente, iaPacienteHabilitada, somenteTestePaciente } from "@/lib/ia/pacienteRegras";
 import {
+  entradaDisparaResposta,
   estadoAposEcoHumano,
   iaLeadHabilitada,
   motivoBloqueioCanalLead,
@@ -20,6 +21,7 @@ import { ORIGEM_LEAD_PLANILHA } from "@/lib/whatsapp/leadsPlanilha";
 import { processarStatusLeadsPlanilha } from "@/lib/whatsapp/leadsPlanilhaEnvio";
 import { planejarRespostaConfirmacaoDia } from "@/lib/whatsapp/confirmacaoDiaEnvio";
 import { ehNumeroAvisoEquipe, falhasDeAvisoEquipe } from "@/lib/whatsapp/avisoEquipe";
+import { classificarEntradaWebhook, textoDaMensagem } from "@/lib/whatsapp/edicaoMensagem";
 import {
   classificarCanal,
   decidirModo,
@@ -34,13 +36,13 @@ import {
 // (fora dela, só template aprovado).
 const JANELA_24H_MS = 24 * 60 * 60 * 1000;
 
-// A IA do modo LEAD roda em after(), na mesma função. Pior caso estimado
-// (ARCHITECTURE.md §10.14): "digitando" inicial + rajada 4s + IA até ~41s
-// (timeout 20s, 1 retry) + 5 mensagens x 7s + documento 3s, cada envio com
-// "digitando" e chamada à Meta ≈ 96s; com todas as chamadas de "digitando"
-// esgotando o timeout de 5s ≈ 126s. 150s dá folga. Exige Fluid Compute na
-// Vercel (sem ele, o Hobby limita a 60s e o deploy recusa este valor).
-export const maxDuration = 150;
+// As IAs lead e paciente rodam em after(), na mesma função. Pior caso
+// estimado (ARCHITECTURE.md §10.33): espera de 25s (até 60s) + vez na fila
+// (até 120s esperando outra resposta da conversa) + IA até ~41s + 2 mensagens
+// e o documento com "digitando" ≈ 25+120+41+30 ≈ 216s (≈ 251s com espera de
+// 60s). 300s é o máximo do Hobby com Fluid Compute (sem ele, o Hobby limita
+// a 60s e o deploy recusa este valor).
+export const maxDuration = 300;
 
 export async function GET(req: NextRequest) {
   const modo = req.nextUrl.searchParams.get("hub.mode");
@@ -92,21 +94,11 @@ async function resolverClinicaId(): Promise<string | null> {
   return clinica?.id ?? null;
 }
 
-function extrairTextoMensagem(mensagem: any): string {
-  switch (mensagem.type) {
-    case "text":
-      return mensagem.text?.body ?? "";
-    case "button":
-      return mensagem.button?.text ?? "";
-    case "interactive":
-      return (
-        mensagem.interactive?.button_reply?.title ??
-        mensagem.interactive?.list_reply?.title ??
-        ""
-      );
-    default:
-      return "";
-  }
+const extrairTextoMensagem = textoDaMensagem;
+
+// Erro de chave única do Prisma (wamid já gravado por outra chamada).
+function ehDuplicada(erro: unknown): boolean {
+  return (erro as { code?: string } | null)?.code === "P2002";
 }
 
 // Paciente.telefone está salvo em formatos inconsistentes (com/sem DDI, com/
@@ -208,22 +200,58 @@ async function gravarMensagensEntrada(clinicaId: string, telefone: string, mensa
   for (const mensagem of mensagens) {
     const wamid: string | undefined = mensagem.id;
 
+    // Edição (§10.33): nunca vira mensagem nova nem dispara resposta; no
+    // máximo atualiza o texto gravado da original. A IA que ainda vai
+    // responder (espera de 25s) já lê o texto novo.
+    const entrada = classificarEntradaWebhook(mensagem);
+    if (entrada.tipo !== "mensagem") {
+      let atualizada = 0;
+      if (entrada.tipo === "edicao" && entrada.wamidOriginal && entrada.textoNovo) {
+        const r = await prisma.mensagemWhatsapp.updateMany({
+          where: { wamid: entrada.wamidOriginal, conversaId: conversa.id, direcao: "entrada" },
+          data: { texto: entrada.textoNovo },
+        });
+        atualizada = r.count;
+      }
+      console.log("[whatsapp webhook] edição de mensagem, sem nova resposta", {
+        conversaId: conversa.id,
+        tipo: entrada.tipo,
+        textoAtualizado: atualizada > 0,
+      });
+      continue;
+    }
+
+    // Idempotência por wamid: reenvio da Meta (ou chamada em paralelo) da
+    // mesma mensagem não grava de novo nem dispara outra resposta.
     if (wamid) {
       const jaExiste = await prisma.mensagemWhatsapp.findUnique({ where: { wamid } });
-      if (jaExiste) continue;
+      if (jaExiste) {
+        console.log("[whatsapp webhook] mensagem repetida (mesmo wamid), ignorada", { conversaId: conversa.id });
+        continue;
+      }
     }
 
     const texto = extrairTextoMensagem(mensagem);
 
-    const criada = await prisma.mensagemWhatsapp.create({
-      data: {
-        conversaId: conversa.id,
-        direcao: "entrada",
-        texto,
-        tipo: mensagem.type ?? "desconhecido",
-        wamid: wamid ?? null,
-      },
-    });
+    let criada;
+    try {
+      criada = await prisma.mensagemWhatsapp.create({
+        data: {
+          conversaId: conversa.id,
+          direcao: "entrada",
+          texto,
+          tipo: mensagem.type ?? "desconhecido",
+          wamid: wamid ?? null,
+        },
+      });
+    } catch (erro) {
+      // Duas chamadas com o mesmo wamid ao mesmo tempo: a segunda perde aqui.
+      if (ehDuplicada(erro)) {
+        console.log("[whatsapp webhook] mensagem repetida (mesmo wamid, em paralelo), ignorada", { conversaId: conversa.id });
+        continue;
+      }
+      throw erro;
+    }
     novas.push({
       id: criada.id,
       texto,
@@ -319,10 +347,12 @@ async function processarMensagensLead(
   canal: CanalWhatsAppResolvido,
   nomeContato: string | null
 ) {
-  const { conversa, novas } = await gravarMensagensEntrada(clinicaId, telefone, mensagens, {
+  const { conversa, novas: gravadas } = await gravarMensagensEntrada(clinicaId, telefone, mensagens, {
     modo: "LEAD",
     canalWhatsAppId: canal.tipo === "LEAD" ? canal.canalId : null,
   });
+  // Mensagem apagada (revoke) fica só gravada, sem resposta (§10.33).
+  const novas = gravadas.filter((m) => entradaDisparaResposta({ direcao: "entrada", tipo: m.tipo }));
   const ultima = novas[novas.length - 1];
   if (!ultima) return;
   console.log("[lead] mensagem recebida", { conversaId: conversa.id, novas: novas.length });

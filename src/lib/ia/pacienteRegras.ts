@@ -19,7 +19,8 @@ import { formatarDataConfirmacaoDia, formatarHoraConfirmacaoDia } from "@/lib/wh
 export const FRASE_ENCAMINHAR = MENSAGEM_PASSAGEM_HUMANO;
 // Mesma frase quando a resposta acolhe luto, doença ou outra situação triste.
 export const FRASE_ENCAMINHAR_SOBRIA = MENSAGEM_PASSAGEM_HUMANO_SOBRIA;
-export const MAX_MENSAGENS_PACIENTE = 3;
+// No máximo 2 balões por resposta (era 3 até 2026-12-21, §10.33).
+export const MAX_MENSAGENS_PACIENTE = 2;
 const MAX_CARACTERES_TEXTO = 4096;
 
 // ---------------------------------------------------------------- flags e roteamento
@@ -178,7 +179,7 @@ export const SAIDA_PACIENTE_SCHEMA = {
   properties: {
     mensagens: {
       type: "array",
-      description: "De 0 a 3 mensagens curtas, enviadas nesta ordem. Vazia = não responder.",
+      description: "De 0 a 2 mensagens curtas, enviadas nesta ordem. Vazia = não responder.",
       items: { type: "string" },
     },
     passarParaHumano: {
@@ -228,7 +229,11 @@ export function normalizarSaidaPaciente(bruto: unknown): SaidaPaciente | null {
     if (typeof m !== "string") return null;
     const texto = m.trim();
     if (texto) mensagens.push(truncar(texto, MAX_CARACTERES_TEXTO));
-    if (mensagens.length === MAX_MENSAGENS_PACIENTE) break;
+    if (mensagens.length === 10) break;
+  }
+  // Mais de 2: a última fica e as anteriores viram uma só (nada se perde).
+  if (mensagens.length > MAX_MENSAGENS_PACIENTE) {
+    mensagens.splice(0, mensagens.length - 1, truncar(mensagens.slice(0, -1).join("\n\n"), MAX_CARACTERES_TEXTO));
   }
   return { mensagens, passarParaHumano, acolhimentoTriste: obj.acolhimentoTriste === true };
 }

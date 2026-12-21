@@ -4,9 +4,10 @@ import Anthropic from "@anthropic-ai/sdk";
 import { prisma } from "@/lib/prisma";
 import { MODELO, enviarNotificacaoHumano } from "@/lib/ia/responderWhatsapp";
 import {
-  ESPERA_RAJADA_MS,
   ESTADO_AGUARDANDO_HUMANO,
   HISTORICO_MAX_MENSAGENS,
+  entradaDisparaResposta,
+  esperaRespostaMs,
   houveMensagemHumanaRecente,
   montarHistorico,
   tempoDigitacaoMs,
@@ -26,6 +27,7 @@ import { resumoPacotePaciente } from "@/lib/funil";
 import { desdeZerado } from "@/lib/whatsapp/zerarTeste";
 import { enviarDigitando, enviarMensagemLivre } from "@/lib/whatsapp/enviarMensagem";
 import type { CanalWhatsAppResolvido } from "@/lib/whatsapp/canal";
+import { aguardarVezDeResponder, chegouMensagemNova, liberarTrava, ultimaEntradaLida } from "@/lib/ia/filaResposta";
 
 // IA do modo PACIENTE (ARCHITECTURE.md §10.22): paciente ativo escrevendo no
 // número do consultório. Chamada pelo webhook via after(). Responde link do
@@ -138,21 +140,38 @@ export async function carregarDadosPaciente(pacienteId: string, agora: Date): Pr
 }
 
 async function responder(params: ResponderPacienteParams): Promise<void> {
-  const { conversaId, mensagemId, wamidEntrada, telefone, pacienteId, canal } = params;
+  const { conversaId, mensagemId } = params;
 
   // Sem "digitando..." na chegada: só antes de cada mensagem que vai sair
   // (laço de envio abaixo). Trava (equipe nas últimas 24h, encaminhamento
   // pendente, janela) ou resposta vazia da IA → nenhum "digitando...".
-  await esperar(ESPERA_RAJADA_MS);
+  // Espera a pessoa parar de escrever e pega a vez na conversa (§10.33).
+  const vez = await aguardarVezDeResponder({ conversaId, mensagemId, esperaMs: esperaRespostaMs(process.env) });
+  if ("desistiu" in vez) {
+    console.log("[paciente ia] sem resposta", { conversaId, motivo: vez.desistiu });
+    return;
+  }
+  try {
+    await responderNaVez(params);
+  } finally {
+    await liberarTrava(conversaId, vez.dono);
+  }
+}
+
+async function responderNaVez(params: ResponderPacienteParams): Promise<void> {
+  const { conversaId, mensagemId, wamidEntrada, telefone, pacienteId, canal } = params;
 
   const agora = new Date();
   const { conversa, mensagens } = await carregarConversa(conversaId);
   if (!conversa) return;
-  const ultimaEntrada = [...mensagens].reverse().find((m) => m.direcao === "entrada");
+  const ultimaEntrada = [...mensagens].reverse().find(entradaDisparaResposta);
+  // Marco do que esta resposta leu (pode ser mais nova que a que disparou).
+  const ultimaLidaId = ultimaEntradaLida(mensagens);
   const motivo = motivoNaoResponderPaciente({
     iaHabilitada: iaPacienteHabilitada(process.env),
     mensagemId,
-    ultimaEntradaId: ultimaEntrada?.id ?? null,
+    // A rajada já foi conferida em aguardarVezDeResponder.
+    ultimaEntradaId: mensagemId,
     humanoRecente: houveMensagemHumanaRecente(mensagens, agora),
     handoffPendente: handoffPendente(conversa.estado, mensagens),
     janelaAberta: Boolean(conversa.janelaAbertaAte && conversa.janelaAbertaAte.getTime() > agora.getTime()),
@@ -209,13 +228,20 @@ async function responder(params: ResponderPacienteParams): Promise<void> {
   for (const texto of saida.mensagens) {
     if (wamidEntrada) await enviarDigitando(canal, wamidEntrada);
     await esperar(tempoDigitacaoMs({ tipo: "livre", texto }));
+    // Mensagem nova da pessoa: não manda o resto; a chamada dela reprocessa
+    // (§10.33). Gravada com o horário da conferência (ver responderLead).
+    const conferidoEm = new Date();
+    if (await chegouMensagemNova(conversaId, ultimaLidaId)) {
+      console.log("[paciente ia] mensagem nova da pessoa, resto da resposta não enviado", { conversaId });
+      return;
+    }
     const resultado = await enviarMensagemLivre(telefone, texto, canal);
     if (!resultado.sucesso) {
       console.error(`[paciente ia] falha ao enviar (conversa ${conversaId}):`, resultado.erro);
       break;
     }
     await prisma.mensagemWhatsapp.create({
-      data: { conversaId, direcao: "saida", texto, tipo: "livre", respondidaPorIa: true, wamid: resultado.wamid ?? null },
+      data: { conversaId, direcao: "saida", texto, tipo: "livre", respondidaPorIa: true, wamid: resultado.wamid ?? null, criadoEm: conferidoEm },
     });
     await prisma.conversaWhatsapp.update({ where: { id: conversaId }, data: { ultimaMensagemEm: new Date() } });
   }

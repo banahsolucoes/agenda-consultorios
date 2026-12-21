@@ -231,13 +231,15 @@ export async function enviarDigitando(
   }
 }
 
-// Documento por link público (a Meta baixa o arquivo da URL). Mesma regra de
-// janela de 24h. Não persiste nada.
+// Documento por link público (a Meta baixa o arquivo da URL), com legenda
+// opcional. Mesma regra de janela de 24h. Não persiste nada.
 export async function enviarDocumento(
   telefoneBruto: string,
   link: string,
   filename: string,
-  canal?: CanalWhatsAppResolvido
+  canal?: CanalWhatsAppResolvido,
+  legenda?: string
 ): Promise<EnviarMensagemLivreResultado> {
-  return postarMensagem("enviarDocumento", telefoneBruto, { type: "document", document: { link, filename } }, canal);
+  const document = legenda ? { link, filename, caption: legenda } : { link, filename };
+  return postarMensagem("enviarDocumento", telefoneBruto, { type: "document", document }, canal);
 }

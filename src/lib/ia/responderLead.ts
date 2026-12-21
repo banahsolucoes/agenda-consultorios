@@ -6,16 +6,17 @@ import { modeloPrimeiroContatoRecebido } from "@/lib/whatsapp/leadsPlanilha";
 import { inicioJanelaHumano } from "@/lib/whatsapp/zerarTeste";
 import { MODELO, enviarNotificacaoHumano } from "@/lib/ia/responderWhatsapp";
 import {
-  ESPERA_RAJADA_MS,
   ESTADO_AGUARDANDO_HUMANO,
   ESTADO_ENCERRADA,
   HISTORICO_MAX_MENSAGENS,
   JANELA_HUMANO_RECENTE_MS,
+  LEGENDA_MIDIA_KIT,
   MAX_RESPOSTAS_IA_POR_CONVERSA,
   RESUMO_LIMITE_IA,
   SAIDA_LEAD_SCHEMA,
   TIPOS_SAIDA_AUTOMATICA,
   contarRespostasIa,
+  esperaRespostaMs,
   garantirEntregaOuPassagem,
   houveMensagemHumanaRecente,
   iaLeadHabilitada,
@@ -24,6 +25,7 @@ import {
   motivoParaNaoResponder,
   normalizarSaidaLead,
   planejarEnvios,
+  removerRepeticoesLead,
   saidaLeadSemEmojisAlegres,
   tempoDigitacaoMs,
   type SaidaLead,
@@ -35,6 +37,7 @@ import {
   enviarMensagemLivre,
 } from "@/lib/whatsapp/enviarMensagem";
 import type { CanalWhatsAppResolvido } from "@/lib/whatsapp/canal";
+import { aguardarVezDeResponder, chegouMensagemNova, liberarTrava, ultimaEntradaLida } from "@/lib/ia/filaResposta";
 
 // IA do modo LEAD (ARCHITECTURE.md §10.14). Chamada pelo webhook via after(),
 // depois do 200. Nunca lança: qualquer erro é logado (sem token) e a conversa
@@ -129,28 +132,38 @@ async function estadoAtual(conversaId: string) {
 }
 
 async function responder(params: ResponderLeadParams): Promise<void> {
-  const { conversaId, mensagemId, wamidEntrada, telefone, nomeContato, canal, palavraCta, origem } = params;
+  const { conversaId, mensagemId } = params;
 
   // Sem "digitando..." na chegada: ele só aparece em enviarSaida, antes de
   // cada mensagem que de fato vai sair. Se alguma trava (rajada, estado,
   // janela, limite) ou a própria IA decidir não responder, a pessoa não vê
   // "digitando..." sem resposta.
 
-  // Rajada: espera e só segue se esta ainda for a última mensagem de entrada.
-  await esperar(ESPERA_RAJADA_MS);
+  // Espera a pessoa parar de escrever e pega a vez na conversa (§10.33): se
+  // chegou mensagem mais nova, a chamada dela é que responde (lendo todas).
+  const vez = await aguardarVezDeResponder({ conversaId, mensagemId, esperaMs: esperaRespostaMs(process.env) });
+  if ("desistiu" in vez) {
+    console.log("[lead ia] sem resposta", { conversaId, motivo: vez.desistiu });
+    return;
+  }
+  try {
+    await responderNaVez(params);
+  } finally {
+    await liberarTrava(conversaId, vez.dono);
+  }
+}
+
+async function responderNaVez(params: ResponderLeadParams): Promise<void> {
+  const { conversaId, mensagemId, wamidEntrada, telefone, nomeContato, canal, palavraCta, origem } = params;
 
   const conversa = await estadoAtual(conversaId);
   if (!conversa) return;
-  const ultimaEntrada = await prisma.mensagemWhatsapp.findFirst({
-    where: { conversaId, direcao: "entrada" },
-    orderBy: [{ criadoEm: "desc" }, { id: "desc" }],
-    select: { id: true },
-  });
+  // A rajada já foi conferida em aguardarVezDeResponder.
   const motivo = motivoParaNaoResponder({
     iaHabilitada: iaLeadHabilitada(process.env),
     estadoConversa: conversa.estado,
     mensagemId,
-    ultimaEntradaId: ultimaEntrada?.id ?? null,
+    ultimaEntradaId: mensagemId,
   });
   if (motivo) {
     console.log("[lead ia] sem resposta", { conversaId, motivo });
@@ -162,8 +175,11 @@ async function responder(params: ResponderLeadParams): Promise<void> {
   const historico = await prisma.mensagemWhatsapp.findMany({
     where: { conversaId, ...(conversa.zeradoEm ? { criadoEm: { gte: conversa.zeradoEm } } : {}) },
     orderBy: [{ criadoEm: "asc" }, { id: "asc" }],
-    select: { direcao: true, texto: true, tipo: true, respondidaPorIa: true },
+    select: { id: true, direcao: true, texto: true, tipo: true, respondidaPorIa: true },
   });
+  // Marco: a última mensagem da pessoa que esta resposta leu (pode ser mais
+  // nova que a que disparou). Mensagem depois dela interrompe o envio.
+  const ultimaLidaId = ultimaEntradaLida(historico);
 
   if (contarRespostasIa(historico) >= MAX_RESPOSTAS_IA_POR_CONVERSA) {
     console.log("[lead ia] limite de respostas atingido", { conversaId });
@@ -216,6 +232,17 @@ async function responder(params: ResponderLeadParams): Promise<void> {
       });
       return;
     }
+    // Sem repetir frase já enviada; apresentação da Dra. e mídia kit uma vez só
+    // por conversa (§10.33). Antes de garantirEntregaOuPassagem: se não sobrar
+    // nada, vira passagem para humano.
+    const semRepeticao = removerRepeticoesLead(saida, {
+      textosEnviados: historico.filter((m) => m.direcao === "saida").map((m) => m.texto),
+      midiaKitJaEnviado: historico.some((m) => m.direcao === "saida" && m.tipo === "documento"),
+    });
+    if (semRepeticao.removidas.length > 0) {
+      console.log("[lead ia] frases repetidas removidas", { conversaId, removidas: semRepeticao.removidas.length });
+    }
+    saida = semRepeticao.saida;
     // Nunca terminar em "já te passo"/"vou verificar" sem entregar: vira
     // passagem para humano, com aviso à pessoa e à equipe.
     const garantida = garantirEntregaOuPassagem(saida);
@@ -247,7 +274,10 @@ async function responder(params: ResponderLeadParams): Promise<void> {
     return;
   }
 
-  await enviarSaida(conversaId, telefone, canal, wamidEntrada, saida);
+  const enviou = await enviarSaida({ conversaId, telefone, canal, wamidEntrada, ultimaLidaId }, saida);
+  // Interrompida por mensagem nova: a chamada dessa mensagem reprocessa a
+  // conversa e decide de novo passagem/encerramento.
+  if (enviou === "interrompida") return;
 
   if (saida.passarParaHumano) {
     await passarParaHumano({ conversaId, telefone, nomeContato, resumo: saida.passarParaHumano.resumo });
@@ -263,16 +293,30 @@ async function responder(params: ResponderLeadParams): Promise<void> {
 // canal da conversa. Antes de cada envio mostra "digitando..." e espera um
 // tempo proporcional ao texto (tempoDigitacaoMs). Para no primeiro erro (o
 // resto ficaria fora de ordem). Grava cada mensagem enviada como saída da IA.
+// Logo antes de cada envio confere se a pessoa mandou mensagem nova (§10.33):
+// se mandou, não envia o resto ("interrompida"). A saída é gravada com o
+// horário dessa conferência, então mensagem que chega durante o envio fica
+// depois dela no histórico e a próxima chamada a responde.
 async function enviarSaida(
-  conversaId: string,
-  telefone: string,
-  canal: CanalWhatsAppResolvido,
-  wamidEntrada: string | null,
+  ctx: {
+    conversaId: string;
+    telefone: string;
+    canal: CanalWhatsAppResolvido;
+    wamidEntrada: string | null;
+    ultimaLidaId: string | null;
+  },
   saida: SaidaLead
-): Promise<void> {
+): Promise<"enviada" | "interrompida" | "falhou"> {
+  const { conversaId, telefone, canal, wamidEntrada, ultimaLidaId } = ctx;
   for (const envio of planejarEnvios(saida)) {
     if (wamidEntrada) await enviarDigitando(canal, wamidEntrada);
     await esperar(tempoDigitacaoMs(envio));
+
+    const conferidoEm = new Date();
+    if (await chegouMensagemNova(conversaId, ultimaLidaId)) {
+      console.log("[lead ia] mensagem nova da pessoa, resto da resposta não enviado", { conversaId, tipo: envio.tipo });
+      return "interrompida";
+    }
 
     let resultado;
     let textoGravado: string;
@@ -283,13 +327,13 @@ async function enviarSaida(
       resultado = await enviarBotoes(telefone, envio.texto, envio.botoes, canal);
       textoGravado = `${envio.texto}\n[Botões: ${envio.botoes.join(" | ")}]`;
     } else {
-      resultado = await enviarDocumento(telefone, urlMidiaKit(), NOME_ARQUIVO_MIDIA_KIT, canal);
-      textoGravado = `[Mídia kit enviado: ${NOME_ARQUIVO_MIDIA_KIT}]`;
+      resultado = await enviarDocumento(telefone, urlMidiaKit(), NOME_ARQUIVO_MIDIA_KIT, canal, LEGENDA_MIDIA_KIT);
+      textoGravado = `[Mídia kit enviado: ${NOME_ARQUIVO_MIDIA_KIT}]\n${LEGENDA_MIDIA_KIT}`;
     }
 
     if (!resultado.sucesso) {
       console.error(`[lead ia] falha ao enviar ${envio.tipo} (conversa ${conversaId}):`, resultado.erro);
-      return;
+      return "falhou";
     }
 
     await prisma.mensagemWhatsapp.create({
@@ -300,10 +344,12 @@ async function enviarSaida(
         tipo: envio.tipo,
         respondidaPorIa: true,
         wamid: resultado.wamid ?? null,
+        criadoEm: conferidoEm,
       },
     });
     await prisma.conversaWhatsapp.update({ where: { id: conversaId }, data: { ultimaMensagemEm: new Date() } });
   }
+  return "enviada";
 }
 
 // Transição para "aguardando_humano" + aviso para a equipe, só quando esta

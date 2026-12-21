@@ -23,6 +23,9 @@ import {
   MENSAGEM_PASSAGEM_HUMANO_SOBRIA,
   saidaLeadSemEmojisAlegres,
   semEmojisAlegres,
+  esperaRespostaMs,
+  removerRepeticoesLead,
+  LEGENDA_MIDIA_KIT,
 } from "./leadRegras";
 
 const carregarPromptPlanilha = () =>
@@ -79,17 +82,19 @@ describe("normalizarSaidaLead", () => {
     expect(truncar("😊".repeat(25), 20)).toBe("😊".repeat(20));
   });
 
-  it("no máximo 5 mensagens, descartando textos vazios", () => {
+  it("no máximo 2 mensagens: as excedentes viram uma só e a última (pergunta) fica como está", () => {
     const saida = normalizarSaidaLead({
       ...base,
-      mensagens: [{ texto: " " }, ...msgs(7)],
+      mensagens: [{ texto: " " }, ...msgs(3), { texto: "Vamos agendar?", botoes: ["SIM", "TIRAR DÚVIDAS"] }],
     });
-    expect(saida?.mensagens.map((m) => m.texto)).toEqual(["m1", "m2", "m3", "m4", "m5"]);
-    expect(saida?.mensagens[0].botoes).toEqual([]);
+    expect(saida?.mensagens).toEqual([
+      { texto: "m1\n\nm2\n\nm3", botoes: [] },
+      { texto: "Vamos agendar?", botoes: ["SIM", "TIRAR DÚVIDAS"] },
+    ]);
   });
 
-  it("aceita exatamente 5 mensagens", () => {
-    expect(normalizarSaidaLead({ ...base, mensagens: msgs(5) })?.mensagens).toHaveLength(5);
+  it("aceita exatamente 2 mensagens sem juntar", () => {
+    expect(normalizarSaidaLead({ ...base, mensagens: msgs(2) })?.mensagens.map((m) => m.texto)).toEqual(["m1", "m2"]);
   });
 
   it("corpo de mensagem com botões cortado em 1024", () => {
@@ -114,10 +119,16 @@ describe("posição do mídia kit", () => {
     planejarEnvios(saida!).map((e) => (e.tipo === "documento" ? "PDF" : e.texto));
 
   it("logo depois da mensagem marcada", () => {
+    const m = msgs(2);
+    const saida = normalizarSaidaLead({ ...base, mensagens: [{ ...m[0], enviarMidiaKitDepois: true }, m[1]] });
+    expect(saida?.posicaoMidiaKit).toBe(1);
+    expect(tipos(saida)).toEqual(["m1", "PDF", "m2"]);
+  });
+
+  it("formato antigo de 4 mensagens com o PDF no meio → 2 mensagens, PDF antes da última", () => {
     const m = msgs(4);
     const saida = normalizarSaidaLead({ ...base, mensagens: [m[0], m[1], { ...m[2], enviarMidiaKitDepois: true }, m[3]] });
-    expect(saida?.posicaoMidiaKit).toBe(3);
-    expect(tipos(saida)).toEqual(["m1", "m2", "m3", "PDF", "m4"]);
+    expect(tipos(saida)).toEqual(["m1\n\nm2\n\nm3", "PDF", "m4"]);
   });
 
   it("marcada na última mensagem → PDF no fim", () => {
@@ -132,13 +143,12 @@ describe("posição do mídia kit", () => {
       ...base,
       mensagens: [{ ...m[0], enviarMidiaKitDepois: true }, { ...m[1], enviarMidiaKitDepois: true }, m[2]],
     });
-    expect(tipos(saida)).toEqual(["m1", "PDF", "m2", "m3"]);
+    expect(tipos(saida)).toEqual(["m1\n\nm2", "PDF", "m3"]);
   });
 
   it("formato antigo (enviarMidiaKit sem posição) → antes da última mensagem", () => {
     expect(tipos(normalizarSaidaLead({ ...base, enviarMidiaKit: true, mensagens: msgs(3) }))).toEqual([
-      "m1",
-      "m2",
+      "m1\n\nm2",
       "PDF",
       "m3",
     ]);
@@ -146,12 +156,12 @@ describe("posição do mídia kit", () => {
     expect(tipos(normalizarSaidaLead({ ...base, enviarMidiaKit: true, mensagens: [] }))).toEqual(["PDF"]);
   });
 
-  it("marca numa mensagem descartada (vazia ou além da 5ª) → antes da última", () => {
-    const m = msgs(6);
+  it("marca numa mensagem descartada (vazia ou além da 10ª) → antes da última", () => {
+    const m = msgs(11);
     const vazia = normalizarSaidaLead({ ...base, mensagens: [m[0], { texto: " ", enviarMidiaKitDepois: true }, m[1]] });
     expect(tipos(vazia)).toEqual(["m1", "PDF", "m2"]);
-    const alem = normalizarSaidaLead({ ...base, mensagens: [...m.slice(0, 5), { ...m[5], enviarMidiaKitDepois: true }] });
-    expect(tipos(alem)).toEqual(["m1", "m2", "m3", "m4", "PDF", "m5"]);
+    const alem = normalizarSaidaLead({ ...base, mensagens: [...m.slice(0, 10), { ...m[10], enviarMidiaKitDepois: true }] });
+    expect(tipos(alem)).toEqual(["m1\n\nm2\n\nm3\n\nm4\n\nm5\n\nm6\n\nm7\n\nm8\n\nm9", "PDF", "m10"]);
   });
 
   it("enviarMidiaKit false e sem marca → sem PDF; botões viram envio de botões", () => {
@@ -601,5 +611,116 @@ describe("frase de retorno (lead e paciente)", () => {
     const p = readFileSync(path.join(process.cwd(), "src/lib/whatsapp/prompts/lead-consultorio.md"), "utf-8");
     expect(p).toContain('"Vamos verificar aqui e já te retornamos 😊"');
     expect(p).not.toMatch(/Estamos verificando isso aqui|Vou encaminhar|encaminhar para a equipe/i);
+  });
+});
+
+describe("espera antes de responder (§10.33)", () => {
+  it("padrão 25 s; WHATSAPP_IA_ESPERA_SEGUNDOS muda; inválido volta ao padrão; teto de 60 s", () => {
+    expect(esperaRespostaMs({})).toBe(25_000);
+    expect(esperaRespostaMs({ WHATSAPP_IA_ESPERA_SEGUNDOS: "10" })).toBe(10_000);
+    expect(esperaRespostaMs({ WHATSAPP_IA_ESPERA_SEGUNDOS: "0,5" })).toBe(500);
+    expect(esperaRespostaMs({ WHATSAPP_IA_ESPERA_SEGUNDOS: "0" })).toBe(0);
+    expect(esperaRespostaMs({ WHATSAPP_IA_ESPERA_SEGUNDOS: "abc" })).toBe(25_000);
+    expect(esperaRespostaMs({ WHATSAPP_IA_ESPERA_SEGUNDOS: "-3" })).toBe(25_000);
+    expect(esperaRespostaMs({ WHATSAPP_IA_ESPERA_SEGUNDOS: "300" })).toBe(60_000);
+  });
+});
+
+describe("histórico: edição antiga e mensagem apagada não entram", () => {
+  it("entrada tipo edit/revoke fica de fora (sem marcador '[mensagem do tipo edit]')", () => {
+    const turnos = montarHistorico([
+      { direcao: "entrada", texto: "Tenho refluxo", tipo: "text" },
+      { direcao: "entrada", texto: "", tipo: "edit" },
+      { direcao: "entrada", texto: "", tipo: "revoke" },
+      { direcao: "entrada", texto: "", tipo: "audio" },
+    ]);
+    expect(turnos).toEqual([{ role: "user", content: "Tenho refluxo\n[mensagem do tipo audio, sem texto]" }]);
+  });
+});
+
+describe("sem repetição (§10.33)", () => {
+  const AUTORIDADE =
+    "Ela é uma profissional renomada, que possui metodologia e protocolos em Voz Profissional e Comunicação protegidos por direitos autorais, tamanha a satisfação de seus clientes.";
+  const saida = (mensagens: { texto: string; botoes?: string[] }[], posicaoMidiaKit: number | null = null): SaidaLead => ({
+    mensagens: mensagens.map((m) => ({ texto: m.texto, botoes: m.botoes ?? [] })),
+    posicaoMidiaKit,
+    passarParaHumano: null,
+    encerrar: false,
+  });
+
+  it("caso real (Rafaela, 21/12): apresentação da Dra. e mídia kit já enviados não saem de novo", () => {
+    const { saida: s, removidas } = removerRepeticoesLead(
+      saida(
+        [
+          { texto: `Para falar sem cansar a voz, você está no lugar certo. ${AUTORIDADE}` },
+          { texto: "Vamos agendar sua avaliação?", botoes: ["SIM", "TIRAR DÚVIDAS"] },
+        ],
+        1
+      ),
+      { textosEnviados: [AUTORIDADE, `[Mídia kit enviado: x.pdf]\n${LEGENDA_MIDIA_KIT}`], midiaKitJaEnviado: true }
+    );
+    expect(s.mensagens).toEqual([
+      { texto: "Para falar sem cansar a voz, você está no lugar certo.", botoes: [] },
+      { texto: "Vamos agendar sua avaliação?", botoes: ["SIM", "TIRAR DÚVIDAS"] },
+    ]);
+    expect(s.posicaoMidiaKit).toBeNull();
+    expect(removidas).toEqual([AUTORIDADE]);
+  });
+
+  it("com o PDF nesta resposta, a frase 'Esse é o material de apresentação' sai como legenda, não como texto", () => {
+    const { saida: s } = removerRepeticoesLead(
+      saida([{ texto: `Você está no lugar certo. ${LEGENDA_MIDIA_KIT}` }, { texto: "Vamos agendar?", botoes: ["SIM"] }], 1),
+      { textosEnviados: [], midiaKitJaEnviado: false }
+    );
+    expect(s.mensagens[0].texto).toBe("Você está no lugar certo.");
+    expect(s.posicaoMidiaKit).toBe(1);
+  });
+
+  it("mensagem inteira repetida some; pergunta repetida fica (a conversa precisa seguir)", () => {
+    const convite = "O próximo passo é a avaliação com a Dra. Pâmela, pra chegarmos exatamente no que a sua voz precisa.";
+    const { saida: s } = removerRepeticoesLead(
+      saida([{ texto: AUTORIDADE }, { texto: `${convite} Vamos agendar sua avaliação?`, botoes: ["SIM"] }], 1),
+      { textosEnviados: [AUTORIDADE, `${convite} Vamos agendar sua avaliação?\n[Botões: SIM]`], midiaKitJaEnviado: false }
+    );
+    expect(s.mensagens).toEqual([{ texto: "Vamos agendar sua avaliação?", botoes: ["SIM"] }]);
+    expect(s.posicaoMidiaKit).toBe(0); // o PDF continua antes do convite
+  });
+
+  it("frases curtas e a frase de retorno podem repetir; texto fixo do roteiro não é recortado", () => {
+    const fixo = "💳 *Formas de pagamento*\n• *PIX* 💵\n• *Cartão de Crédito* (com acréscimo de juros conforme as parcelas escolhidas, até 12x)";
+    const entrada = saida([{ texto: "Que bom! 😊" }, { texto: fixo }]);
+    expect(removerRepeticoesLead(entrada, { textosEnviados: ["Que bom! 😊", fixo], midiaKitJaEnviado: false }).saida).toBe(entrada);
+    const retorno = saida([{ texto: MENSAGEM_PASSAGEM_HUMANO }]);
+    expect(removerRepeticoesLead(retorno, { textosEnviados: [MENSAGEM_PASSAGEM_HUMANO], midiaKitJaEnviado: false }).saida).toBe(retorno);
+  });
+
+  it("compara sem acento, emoji e pontuação", () => {
+    const { saida: s } = removerRepeticoesLead(saida([{ texto: "A Dra. Pâmela é expert em Comunicação e Voz profissional! 🙌 Me conta mais?" }]), {
+      textosEnviados: ["a dra pamela e expert em comunicacao e voz profissional"],
+      midiaKitJaEnviado: false,
+    });
+    expect(s.mensagens[0].texto).toBe("Me conta mais?");
+  });
+});
+
+describe("prompt do lead: 2 mensagens, sem repetir, sem inventar (§10.33)", () => {
+  const prompt = carregarPromptPlanilha();
+
+  it("no máximo 2 mensagens, lendo todas as mensagens seguidas e respondendo primeiro a pergunta", () => {
+    expect(prompt).toContain("**No máximo 2 mensagens por resposta.**");
+    expect(prompt).toContain("**Responda primeiro o que ela perguntou**");
+    expect(prompt).not.toMatch(/no máximo 5 mensagens/);
+    expect(prompt).toContain("etapas 8 a 14: são exatamente 2 mensagens");
+  });
+
+  it("apresentação da Dra. e mídia kit uma vez só por conversa", () => {
+    expect(prompt).toContain("saem **uma vez só por conversa**");
+    expect(prompt).toContain("Nunca repita uma frase que você já enviou nesta conversa");
+  });
+
+  it("não ensina mais a dizer que a Dra. já acompanhou muitos pacientes com a queixa", () => {
+    expect(prompt).not.toContain("Ela já acompanhou *muitos pacientes*");
+    expect(prompt).toContain('"ela já acompanhou muitos pacientes com fenda vocal"');
+    expect(prompt).toContain("Não diga que ela já atendeu, acompanhou ou tratou a queixa específica da pessoa.");
   });
 });

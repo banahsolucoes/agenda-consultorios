@@ -1,0 +1,352 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- payloads da Meta e Prisma falso nos testes */
+import crypto from "node:crypto";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { criarPrismaMemoria } from "./prismaMemoria.testeUtil";
+
+// Webhook → IA lead/paciente de ponta a ponta, com banco em memória
+// (ARCHITECTURE.md §10.33): mensagem repetida, edição, várias mensagens
+// seguidas e mensagem nova no meio do envio. Só a IA (Anthropic) e o envio à
+// Meta são falsos.
+
+const banco = vi.hoisted(() => ({ prisma: null as any }));
+const tarefas = vi.hoisted(() => ({ lista: [] as Promise<unknown>[] }));
+const anthropic = vi.hoisted(() => ({ create: vi.fn() }));
+const envio = vi.hoisted(() => ({
+  enviarDigitando: vi.fn(),
+  enviarMensagemLivre: vi.fn(),
+  enviarBotoes: vi.fn(),
+  enviarDocumento: vi.fn(),
+  enviarTemplateCorpo: vi.fn(),
+  enviarTemplateCorpoBotaoUrl: vi.fn(),
+}));
+
+vi.mock("@/lib/prisma", () => ({
+  get prisma() {
+    return banco.prisma;
+  },
+}));
+vi.mock("next/server", async (original) => ({
+  ...(await original<typeof import("next/server")>()),
+  after: (fn: () => unknown) => {
+    tarefas.lista.push(Promise.resolve().then(fn));
+  },
+}));
+vi.mock("@anthropic-ai/sdk", () => ({
+  default: class {
+    messages = { create: anthropic.create };
+  },
+}));
+vi.mock("@/lib/whatsapp/enviarMensagem", () => envio);
+vi.mock("@/lib/ia/responderWhatsapp", () => ({
+  MODELO: "modelo-teste",
+  enviarNotificacaoHumano: vi.fn(),
+  responderMensagemWhatsapp: vi.fn(),
+}));
+vi.mock("@/lib/whatsapp/confirmacaoDiaEnvio", () => ({ planejarRespostaConfirmacaoDia: vi.fn(async () => null) }));
+vi.mock("@/lib/whatsapp/lembrete30minEnvio", () => ({ houveLembrete30minRecente: vi.fn(async () => false) }));
+vi.mock("@/lib/whatsapp/leadsPlanilhaEnvio", () => ({ processarStatusLeadsPlanilha: vi.fn() }));
+vi.mock("@/lib/ia/comandoEquipe", () => ({ processarComandoEquipe: vi.fn() }));
+vi.mock("@/lib/ia/leadRegras", async (original) => ({
+  ...(await original<typeof import("@/lib/ia/leadRegras")>()),
+  tempoDigitacaoMs: () => 0,
+}));
+
+import { POST } from "./route";
+import { CONFIG_FILA } from "@/lib/ia/filaResposta";
+
+const SEGREDO = "segredo-teste";
+const PHONE_NUMBER_ID = "104795336055685";
+const TELEFONE = "5585999990000";
+
+let seqWamid = 0;
+const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function payloadMensagens(mensagens: object[]) {
+  return {
+    object: "whatsapp_business_account",
+    entry: [
+      {
+        changes: [
+          {
+            field: "messages",
+            value: {
+              messaging_product: "whatsapp",
+              metadata: { phone_number_id: PHONE_NUMBER_ID },
+              contacts: [{ wa_id: TELEFONE, profile: { name: "Elisangela" } }],
+              messages: mensagens,
+            },
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function texto(body: string, id = `wamid.in${++seqWamid}`) {
+  return { from: TELEFONE, id, timestamp: "1766275000", type: "text", text: { body } };
+}
+
+async function postar(payload: object) {
+  const corpo = JSON.stringify(payload);
+  const assinatura = "sha256=" + crypto.createHmac("sha256", SEGREDO).update(corpo).digest("hex");
+  const req = new Request("https://agenda.teste/api/whatsapp/webhook", {
+    method: "POST",
+    body: corpo,
+    headers: { "x-hub-signature-256": assinatura },
+  });
+  return POST(req as any);
+}
+
+// Espera todas as tarefas do after(), inclusive as agendadas enquanto outras rodavam.
+async function terminarTarefas() {
+  let vistas = 0;
+  while (vistas < tarefas.lista.length) {
+    vistas = tarefas.lista.length;
+    await Promise.all(tarefas.lista);
+  }
+}
+
+function respostaIa(mensagens: { texto: string; botoes?: string[] }[]) {
+  return {
+    stop_reason: "end_turn",
+    content: [
+      {
+        type: "text",
+        text: JSON.stringify({
+          mensagens: mensagens.map((m) => ({ texto: m.texto, botoes: m.botoes ?? [] })),
+          passarParaHumano: null,
+          encerrar: false,
+          acolhimentoTriste: false,
+        }),
+      },
+    ],
+  };
+}
+
+const enviados = () => [
+  ...envio.enviarMensagemLivre.mock.calls.map((c) => c[1] as string),
+  ...envio.enviarBotoes.mock.calls.map((c) => c[1] as string),
+];
+const ultimaFalaDaPessoa = (chamada: number) => {
+  const turnos = anthropic.create.mock.calls[chamada][0].messages as { role: string; content: string }[];
+  return turnos[turnos.length - 1];
+};
+const conversa = () => banco.prisma.conversaWhatsapp.linhas[0];
+const entradas = () => banco.prisma.mensagemWhatsapp.linhas.filter((m: any) => m.direcao === "entrada");
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  tarefas.lista = [];
+  banco.prisma = criarPrismaMemoria();
+  banco.prisma.canalWhatsApp.linhas.push({
+    id: "canal1",
+    clinicaId: "cli1",
+    phoneNumberId: PHONE_NUMBER_ID,
+    accessToken: "tok",
+    ativo: true,
+  });
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.stubEnv("WHATSAPP_APP_SECRET", SEGREDO);
+  vi.stubEnv("WHATSAPP_PHONE_NUMBER_ID", "numero-da-agenda");
+  vi.stubEnv("WHATSAPP_IA_ATIVA", "");
+  vi.stubEnv("WHATSAPP_IA_LEAD_ATIVA", "true");
+  vi.stubEnv("WHATSAPP_LEAD_CANAL_SOMENTE_TESTE", "false");
+  vi.stubEnv("WHATSAPP_IA_PACIENTE_ATIVA", "");
+  vi.stubEnv("WHATSAPP_NUMEROS_EQUIPE", "");
+  vi.stubEnv("WHATSAPP_IA_ESPERA_SEGUNDOS", "0.08");
+  CONFIG_FILA.intervaloTravaMs = 10;
+  let n = 0;
+  const ok = async () => ({ sucesso: true, wamid: `wamid.out${++n}` });
+  envio.enviarMensagemLivre.mockImplementation(ok);
+  envio.enviarBotoes.mockImplementation(ok);
+  envio.enviarDocumento.mockImplementation(ok);
+  anthropic.create.mockResolvedValue(respostaIa([{ texto: "Resposta 1" }, { texto: "Vamos agendar?", botoes: ["SIM"] }]));
+});
+
+describe("webhook: idempotência", () => {
+  it("mesma mensagem (mesmo wamid) duas vezes, em sequência e em paralelo: grava uma vez e responde uma vez", async () => {
+    const m = texto("Oi, quero saber da avaliação");
+    const respostas = await Promise.all([postar(payloadMensagens([m])), postar(payloadMensagens([m]))]);
+    await postar(payloadMensagens([m])); // reenvio da Meta depois
+    for (const r of respostas) expect(r.status).toBe(200);
+    await terminarTarefas();
+
+    expect(entradas()).toHaveLength(1);
+    expect(anthropic.create).toHaveBeenCalledTimes(1);
+    expect(enviados()).toEqual(["Resposta 1", "Vamos agendar?"]);
+  });
+
+  it("responde 200 à Meta antes da IA (a IA roda depois, no after)", async () => {
+    const r = await postar(payloadMensagens([texto("Oi")]));
+    expect(r.status).toBe(200);
+    expect(anthropic.create).not.toHaveBeenCalled();
+    await terminarTarefas();
+    expect(anthropic.create).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("webhook: edição de mensagem", () => {
+  it("caso real (Rafaela, 21/12): edição durante a espera não gera segunda resposta e a IA lê o texto editado", async () => {
+    const original = texto("Meu refluxo me dá queimação na garganta");
+    await postar(payloadMensagens([original]));
+    await postar(
+      payloadMensagens([
+        {
+          from: TELEFONE,
+          id: "wamid.edicao1",
+          timestamp: "1766275010",
+          type: "edit",
+          edit: {
+            original_message_id: original.id,
+            message: { type: "text", text: { body: "Meu refluxo me dá queimação na garganta e falar muito tempo piora" } },
+          },
+        },
+      ])
+    );
+    await terminarTarefas();
+
+    expect(anthropic.create).toHaveBeenCalledTimes(1);
+    expect(ultimaFalaDaPessoa(0).content).toBe("Meu refluxo me dá queimação na garganta e falar muito tempo piora");
+    expect(entradas()).toHaveLength(1); // a edição não vira mensagem nova
+    expect(enviados()).toHaveLength(2);
+  });
+
+  it("edição depois da resposta: só atualiza o texto gravado, sem nova resposta", async () => {
+    const original = texto("Tenho rouquidao");
+    await postar(payloadMensagens([original]));
+    await terminarTarefas();
+    await postar(
+      payloadMensagens([
+        { from: TELEFONE, id: "wamid.edicao2", type: "edit", edit: { original_message_id: original.id, message: { type: "text", text: { body: "Tenho rouquidão" } } } },
+      ])
+    );
+    await terminarTarefas();
+
+    expect(anthropic.create).toHaveBeenCalledTimes(1);
+    expect(entradas()[0].texto).toBe("Tenho rouquidão");
+  });
+
+  it("edição que a Meta não consegue entregar (unsupported/edit): nada gravado, nenhuma resposta", async () => {
+    await postar(payloadMensagens([texto("Oi")]));
+    await terminarTarefas();
+    await postar(payloadMensagens([{ from: TELEFONE, id: "wamid.unsup", type: "unsupported", unsupported: { type: "edit" } }]));
+    await terminarTarefas();
+
+    expect(anthropic.create).toHaveBeenCalledTimes(1);
+    expect(entradas()).toHaveLength(1);
+  });
+
+  it("mensagem apagada (revoke): gravada, sem resposta", async () => {
+    await postar(payloadMensagens([texto("Oi")]));
+    await terminarTarefas();
+    await postar(payloadMensagens([{ from: TELEFONE, id: "wamid.rev", type: "revoke", revoke: { original_message_id: "x" } }]));
+    await terminarTarefas();
+
+    expect(anthropic.create).toHaveBeenCalledTimes(1);
+    expect(entradas()).toHaveLength(2);
+  });
+});
+
+describe("webhook: espera e várias mensagens seguidas", () => {
+  it("caso real (Elisangela, 20/12): 3 mensagens em sequência rápida → uma resposta só, lendo as 3", async () => {
+    await postar(payloadMensagens([texto("Fenda vocal hipertensa dos cornetos")]));
+    await esperar(20);
+    await postar(payloadMensagens([texto("Sofro de esofagite tbm trato já")]));
+    await esperar(20);
+    await postar(payloadMensagens([texto("E gastrite")]));
+    await terminarTarefas();
+
+    expect(anthropic.create).toHaveBeenCalledTimes(1);
+    expect(ultimaFalaDaPessoa(0)).toEqual({
+      role: "user",
+      content: "Fenda vocal hipertensa dos cornetos\nSofro de esofagite tbm trato já\nE gastrite",
+    });
+    expect(enviados()).toEqual(["Resposta 1", "Vamos agendar?"]);
+    expect(conversa().iaProcessandoEm).toBeNull(); // trava solta no fim
+  });
+
+  it("mensagem nova no meio do envio: não manda o resto e responde de novo com a conversa atualizada", async () => {
+    anthropic.create
+      .mockResolvedValueOnce(respostaIa([{ texto: "Ela é uma profissional renomada, que possui metodologia própria." }, { texto: "Vamos agendar sua avaliação?", botoes: ["SIM"] }]))
+      .mockResolvedValueOnce(respostaIa([{ texto: "Atendemos online, para qualquer lugar do Brasil." }, { texto: "Prefere manhã ou tarde?", botoes: ["MANHÃ", "TARDE"] }]));
+    let novaMensagem: Promise<unknown> | null = null;
+    envio.enviarMensagemLivre.mockImplementation(async (_tel: string, t: string) => {
+      if (t.startsWith("Ela é uma profissional") && !novaMensagem) {
+        // A pessoa escreve enquanto o 1º balão está saindo.
+        novaMensagem = esperar(5).then(() => postar(payloadMensagens([texto("Mais vcs acompanham de longe ?")])));
+        await novaMensagem;
+      }
+      return { sucesso: true, wamid: `wamid.out.${t.length}` };
+    });
+
+    await postar(payloadMensagens([texto("Tenho nódulos")]));
+    await terminarTarefas();
+
+    expect(anthropic.create).toHaveBeenCalledTimes(2);
+    // O convite planejado não saiu por cima da pergunta nova.
+    expect(enviados()).toEqual([
+      "Ela é uma profissional renomada, que possui metodologia própria.",
+      "Atendemos online, para qualquer lugar do Brasil.",
+      "Prefere manhã ou tarde?",
+    ]);
+    // A segunda chamada leu o balão que saiu e a pergunta nova, por último.
+    const turnos = anthropic.create.mock.calls[1][0].messages;
+    expect(turnos.slice(-2)).toEqual([
+      { role: "assistant", content: "Ela é uma profissional renomada, que possui metodologia própria." },
+      { role: "user", content: "Mais vcs acompanham de longe ?" },
+    ]);
+  });
+
+  it("conversa com trava de outro processamento: quem chegou depois espera a vez, não responde em paralelo", async () => {
+    let liberar!: () => void;
+    anthropic.create.mockImplementationOnce(
+      () => new Promise((r) => (liberar = () => r(respostaIa([{ texto: "Primeira resposta" }]))))
+    );
+    await postar(payloadMensagens([texto("Oi")]));
+    while (!liberar) await esperar(5); // 1ª chamada já está na IA, com a trava
+    expect(conversa().iaProcessandoPor).not.toBeNull();
+    await postar(payloadMensagens([texto("Tudo bem?")]));
+    await esperar(150); // passou a espera da 2ª: ela está aguardando a trava
+    expect(anthropic.create).toHaveBeenCalledTimes(1);
+    liberar();
+    await terminarTarefas();
+
+    // A 1ª viu a mensagem nova antes de enviar e desistiu; a 2ª respondeu as duas.
+    expect(anthropic.create).toHaveBeenCalledTimes(2);
+    expect(ultimaFalaDaPessoa(1).content).toBe("Oi\nTudo bem?");
+    expect(enviados()).toEqual(["Resposta 1", "Vamos agendar?"]);
+  });
+});
+
+describe("webhook: modo paciente usa a mesma fila", () => {
+  it("3 mensagens seguidas de paciente → uma resposta só", async () => {
+    vi.stubEnv("WHATSAPP_IA_PACIENTE_ATIVA", "true");
+    vi.stubEnv("WHATSAPP_IA_PACIENTE_SOMENTE_TESTE", "false");
+    banco.prisma.paciente.linhas.push({
+      id: "p1",
+      clinicaId: "cli1",
+      telefone: TELEFONE,
+      statusGeral: "ATIVO",
+      nome: "Roseane Mendes",
+      tipoSessao: { ehOnline: true },
+      pacotes: [],
+      agendamentos: [],
+    });
+    anthropic.create.mockResolvedValue({
+      stop_reason: "end_turn",
+      content: [{ type: "text", text: JSON.stringify({ mensagens: ["Oi, Roseane!", "Sua próxima sessão é quinta, às 10h."], passarParaHumano: null, acolhimentoTriste: false }) }],
+    });
+    // Conversa já com a janela aberta e sem equipe nas últimas 24h.
+    await postar(payloadMensagens([texto("Oi")]));
+    await esperar(10);
+    await postar(payloadMensagens([texto("Quando é minha sessão?")]));
+    await esperar(10);
+    await postar(payloadMensagens([texto("?")]));
+    await terminarTarefas();
+
+    expect(anthropic.create).toHaveBeenCalledTimes(1);
+    expect(ultimaFalaDaPessoa(0).content).toBe("Oi\nQuando é minha sessão?\n?");
+    expect(enviados()).toEqual(["Oi, Roseane!", "Sua próxima sessão é quinta, às 10h."]);
+  });
+});

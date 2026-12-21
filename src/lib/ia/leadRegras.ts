@@ -9,14 +9,40 @@ import { TIPO_MENSAGEM_AVISO_GRAVACAO } from "@/lib/whatsapp/avisoGravacao";
 // saída do modelo, decisão de chamar ou não a IA, contagem de respostas e
 // montagem do histórico. Sem Prisma nem rede, para testar sem dependências.
 
-export const MAX_MENSAGENS_POR_RESPOSTA = 5;
+// No máximo 2 balões por resposta (2026-12-21, §10.33). Se o modelo mandar
+// mais, as excedentes são juntadas (limitarMensagensLead), sem perder texto.
+export const MAX_MENSAGENS_POR_RESPOSTA = 2;
+const MAX_MENSAGENS_LIDAS = 10; // quantas o normalizador lê antes de juntar
 export const MAX_BOTOES_POR_MENSAGEM = 3;
 export const MAX_CARACTERES_BOTAO = 20;
 export const MAX_CARACTERES_CORPO_BOTOES = 1024; // limite da Meta p/ body de interactive
 export const MAX_CARACTERES_TEXTO = 4096; // limite da Meta p/ text.body
 export const MAX_RESPOSTAS_IA_POR_CONVERSA = 40;
 export const HISTORICO_MAX_MENSAGENS = 30;
+// Espera curta da rajada: hoje só no modo REAGENDAMENTO da confirmação do dia
+// (§10.18). As IAs lead e paciente usam esperaRespostaMs (§10.33).
 export const ESPERA_RAJADA_MS = 4000;
+
+// Espera antes de responder (2026-12-21, §10.33): a pessoa costuma mandar
+// várias mensagens seguidas. WHATSAPP_IA_ESPERA_SEGUNDOS (padrão 25, aceita
+// fração, ex.: "0.5"), limitada a 60 s para caber no maxDuration do webhook.
+export const ESPERA_RESPOSTA_PADRAO_SEGUNDOS = 25;
+export const ESPERA_RESPOSTA_MAX_SEGUNDOS = 60;
+export function esperaRespostaMs(env: Record<string, string | undefined>): number {
+  const bruto = env.WHATSAPP_IA_ESPERA_SEGUNDOS?.trim().replace(",", ".");
+  const segundos = bruto ? Number(bruto) : NaN;
+  const valido = Number.isFinite(segundos) && segundos >= 0 ? segundos : ESPERA_RESPOSTA_PADRAO_SEGUNDOS;
+  return Math.round(Math.min(valido, ESPERA_RESPOSTA_MAX_SEGUNDOS) * 1000);
+}
+
+// Entradas gravadas que nunca disparam resposta da IA nem entram no histórico
+// enviado a ela: mensagem apagada pela pessoa ("revoke") e o registro antigo
+// de edição ("edit", gravado até 2026-12-21; hoje a edição só atualiza o texto
+// da mensagem original, §10.33).
+export const TIPOS_ENTRADA_SEM_RESPOSTA = new Set<string>(["edit", "revoke"]);
+export function entradaDisparaResposta(m: { direcao: string; tipo?: string | null }): boolean {
+  return m.direcao === "entrada" && !TIPOS_ENTRADA_SEM_RESPOSTA.has(m.tipo ?? "");
+}
 export const RESUMO_LIMITE_IA = "limite de mensagens da IA";
 
 // "digitando..." antes de cada envio: tempo proporcional ao texto.
@@ -53,7 +79,7 @@ export const SAIDA_LEAD_SCHEMA = {
   properties: {
     mensagens: {
       type: "array",
-      description: "De 0 a 5 mensagens, enviadas nesta ordem. Cada uma curta (até 3 ou 4 linhas).",
+      description: "De 0 a 2 mensagens, enviadas nesta ordem. Cada uma curta (até 3 ou 4 linhas), exceto os textos fixos.",
       items: {
         type: "object",
         properties: {
@@ -66,7 +92,7 @@ export const SAIDA_LEAD_SCHEMA = {
           enviarMidiaKitDepois: {
             type: "boolean",
             description:
-              "true só na mensagem logo antes do PDF do mídia kit (ação ENVIAR_MIDIA_KIT). O PDF é enviado logo depois desta mensagem. No máximo uma mensagem por resposta.",
+              "true só na mensagem logo antes do PDF do mídia kit (ação ENVIAR_MIDIA_KIT). O PDF é enviado logo depois desta mensagem, com a legenda \"Esse é o material de apresentação da Dra. Pâmela Rachid.\". No máximo uma mensagem por resposta e uma vez por conversa.",
           },
         },
         required: ["texto", "botoes"],
@@ -103,7 +129,7 @@ export function truncar(texto: string, max: number): string {
 
 // Valida e normaliza a saída bruta do modelo (string JSON ou objeto). Devolve
 // null se a estrutura for inválida: quem chama loga e não envia nada.
-// Normalizações: no máximo 5 mensagens e 3 botões por mensagem; botões
+// Normalizações: no máximo 2 mensagens (limitarMensagensLead) e 3 botões por mensagem; botões
 // aparados, sem vazios, sem repetidos e cortados em 20 caracteres; textos
 // vazios descartados; texto cortado no limite da Meta.
 // Mídia kit: o PDF sai logo depois da primeira mensagem (mantida) marcada com
@@ -161,14 +187,141 @@ export function normalizarSaidaLead(bruto: unknown): SaidaLead | null {
     const limite = botoes.length > 0 ? MAX_CARACTERES_CORPO_BOTOES : MAX_CARACTERES_TEXTO;
     mensagens.push({ texto: truncar(texto, limite), botoes });
     if (m.enviarMidiaKitDepois === true && posicaoMidiaKit === null) posicaoMidiaKit = mensagens.length;
-    if (mensagens.length === MAX_MENSAGENS_POR_RESPOSTA) break;
+    if (mensagens.length === MAX_MENSAGENS_LIDAS) break;
   }
 
   if (midiaKitPedido && posicaoMidiaKit === null) {
     posicaoMidiaKit = Math.max(mensagens.length - 1, 0); // antes da última
   }
 
-  return { mensagens, posicaoMidiaKit, passarParaHumano, encerrar: obj.encerrar, acolhimentoTriste: obj.acolhimentoTriste === true };
+  const limitado = limitarMensagensLead(mensagens, posicaoMidiaKit);
+  return {
+    mensagens: limitado.mensagens,
+    posicaoMidiaKit: limitado.posicaoMidiaKit,
+    passarParaHumano,
+    encerrar: obj.encerrar,
+    acolhimentoTriste: obj.acolhimentoTriste === true,
+  };
+}
+
+// Mais de MAX_MENSAGENS_POR_RESPOSTA: a última (normalmente a pergunta, com os
+// botões) fica como está e todas as anteriores viram uma só, separadas por
+// linha em branco. O mídia kit: no começo continua no começo, no fim continua
+// no fim, no meio vai para logo antes da última.
+export function limitarMensagensLead(
+  mensagens: MensagemLead[],
+  posicaoMidiaKit: number | null
+): { mensagens: MensagemLead[]; posicaoMidiaKit: number | null } {
+  if (mensagens.length <= MAX_MENSAGENS_POR_RESPOSTA) return { mensagens, posicaoMidiaKit };
+  const ultima = mensagens[mensagens.length - 1];
+  const anteriores = mensagens.slice(0, -1);
+  const juntada: MensagemLead = {
+    texto: truncar(anteriores.map((m) => m.texto).join("\n\n"), MAX_CARACTERES_TEXTO),
+    botoes: [],
+  };
+  let posicao = posicaoMidiaKit;
+  if (posicao !== null) posicao = posicao === 0 ? 0 : posicao >= mensagens.length ? 2 : 1;
+  return { mensagens: [juntada, ultima], posicaoMidiaKit: posicao };
+}
+
+// ---------------------------------------------------------------------------
+// Repetição (2026-12-21, §10.33): a IA não repete frase que a conversa já tem,
+// e a apresentação da Dra. ("Ela é uma profissional renomada...") e o mídia kit
+// saem uma vez só por conversa.
+
+export const LEGENDA_MIDIA_KIT = "Esse é o material de apresentação da Dra. Pâmela Rachid.";
+const MIN_CARACTERES_FRASE_REPETIDA = 40;
+
+// Chave de comparação: sem acento, sem emoji/pontuação, minúsculas, espaços únicos.
+function chaveFrase(frase: string): string {
+  return semAcento(frase)
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+// Fim de frase: espaço depois de . ! ? … (e dos emojis logo depois dele),
+// menos depois de abreviação ("Dra.", "Dr.", "Sra.", "Prof.").
+const FIM_DE_FRASE =
+  /(?<!\b(?:Dra?|Sra?|Prof)\.)(?<=[.!?…](?:\s*\p{Extended_Pictographic}\uFE0F?)*)\s+(?=[^\s\p{Extended_Pictographic}])/u;
+
+function frasesDaLinha(linha: string): string[] {
+  return linha.split(FIM_DE_FRASE);
+}
+
+function frasesDe(texto: string): string[] {
+  return texto
+    .split("\n")
+    .flatMap(frasesDaLinha)
+    .map((f) => f.trim())
+    .filter(Boolean);
+}
+
+// Texto fixo do roteiro (lista com "•" ou 3+ parágrafos): não é recortado por
+// frase, para não sobrar pedaço solto. Não repetir esses textos fica com o prompt.
+function pareceTextoFixo(texto: string): boolean {
+  return /^\s*•/m.test(texto) || texto.split(/\n\s*\n/).length >= 3;
+}
+
+function ehFraseDeRetorno(frase: string): boolean {
+  return /\bja te (retornamos|passamos)\b/.test(semAcento(frase));
+}
+
+const PADRAO_MATERIAL_APRESENTACAO = /material de apresentacao/;
+
+// Tira das mensagens as frases (40+ caracteres, que não são pergunta nem a
+// frase de retorno) que já saíram na conversa; mensagem que fica vazia some.
+// Mídia kit já enviado na conversa → sem PDF. Com PDF nesta resposta, a frase
+// "Esse é o material de apresentação..." sai como legenda dele, então some do
+// texto. Devolve também as frases removidas, para log.
+export function removerRepeticoesLead(
+  saida: SaidaLead,
+  conversa: { textosEnviados: string[]; midiaKitJaEnviado: boolean }
+): { saida: SaidaLead; removidas: string[] } {
+  const jaDitas = new Set(
+    conversa.textosEnviados.flatMap(frasesDe).map(chaveFrase).filter((c) => c.length >= MIN_CARACTERES_FRASE_REPETIDA)
+  );
+  const posicaoPedida = conversa.midiaKitJaEnviado ? null : saida.posicaoMidiaKit;
+  const removidas: string[] = [];
+  const mensagens: MensagemLead[] = [];
+  let posicaoMidiaKit = posicaoPedida;
+
+  saida.mensagens.forEach((m, i) => {
+    let texto = m.texto;
+    if (!pareceTextoFixo(texto)) {
+      const linhas = texto.split("\n").map((linha) => {
+        const frases = frasesDaLinha(linha);
+        const ficam = frases.filter((f) => {
+          const chave = chaveFrase(f);
+          const materialRepetido =
+            PADRAO_MATERIAL_APRESENTACAO.test(chave) && (conversa.midiaKitJaEnviado || posicaoPedida !== null);
+          const repetida =
+            chave.length >= MIN_CARACTERES_FRASE_REPETIDA &&
+            jaDitas.has(chave) &&
+            !f.trim().endsWith("?") &&
+            !ehFraseDeRetorno(f);
+          if (materialRepetido || repetida) {
+            removidas.push(f.trim());
+            return false;
+          }
+          return true;
+        });
+        return ficam.join(" ").trim();
+      });
+      texto = linhas
+        .join("\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+    }
+    if (!texto) {
+      // Mensagem inteira repetida: some, e o mídia kit continua no mesmo lugar.
+      if (posicaoMidiaKit !== null && i < posicaoPedida!) posicaoMidiaKit--;
+      return;
+    }
+    mensagens.push({ texto, botoes: m.botoes });
+  });
+
+  if (removidas.length === 0 && posicaoMidiaKit === saida.posicaoMidiaKit) return { saida, removidas };
+  return { saida: { ...saida, mensagens, posicaoMidiaKit }, removidas };
 }
 
 // ---------------------------------------------------------------------------
@@ -442,7 +595,8 @@ export function montarHistorico(
   max = HISTORICO_MAX_MENSAGENS
 ): TurnoHistorico[] {
   const turnos: TurnoHistorico[] = [];
-  for (const m of mensagens.slice(-max)) {
+  // Edição antiga e mensagem apagada não entram (TIPOS_ENTRADA_SEM_RESPOSTA).
+  for (const m of mensagens.filter((m) => m.direcao !== "entrada" || entradaDisparaResposta(m)).slice(-max)) {
     const texto = m.texto.trim() || (m.direcao === "entrada" ? `[mensagem do tipo ${m.tipo ?? "desconhecido"}, sem texto]` : "");
     if (!texto) continue;
     const role = m.direcao === "entrada" ? "user" : "assistant";
@@ -497,8 +651,8 @@ export function montarContexto(ctx: ContextoLead): string {
     "",
     "## Formato da resposta",
     "Responda só no formato estruturado pedido:",
-    "- `mensagens`: até 5, enviadas nesta ordem. Cada uma tem `texto` e `botoes` (até 3 botões de no máximo 20 caracteres; lista vazia se não houver).",
-    "- Ação ENVIAR_MIDIA_KIT: marque `enviarMidiaKitDepois: true` na mensagem que deve vir logo antes do PDF (a frase \"Esse é o material de apresentação da Dra. Pâmela Rachid.\"). O PDF é enviado logo depois dela e antes das mensagens seguintes. Marque no máximo uma mensagem.",
+    "- `mensagens`: no máximo 2, enviadas nesta ordem. Cada uma tem `texto` e `botoes` (até 3 botões de no máximo 20 caracteres; lista vazia se não houver).",
+    `- Ação ENVIAR_MIDIA_KIT: marque \`enviarMidiaKitDepois: true\` na mensagem que deve vir logo antes do PDF. O PDF é enviado logo depois dela, com a legenda "${LEGENDA_MIDIA_KIT}" (não escreva essa frase), e antes da mensagem seguinte. Marque no máximo uma mensagem, e só se o material ainda não foi enviado nesta conversa.`,
     "- `passarParaHumano`: { resumo } ou null (ação PASSAR_PARA_HUMANO).",
     "- `encerrar`: true para a ação ENCERRAR.",
     "- `acolhimentoTriste`: true quando a primeira mensagem acolhe luto, doença ou outra situação triste (então nenhum emoji alegre na resposta; 🙏 pode), senão false.",
