@@ -25,6 +25,7 @@ import {
   motivoParaNaoResponder,
   normalizarSaidaLead,
   planejarEnvios,
+  respostaAnteriorInterrompida,
   removerRepeticoesLead,
   saidaLeadSemEmojisAlegres,
   tempoDigitacaoMs,
@@ -209,6 +210,7 @@ async function responderNaVez(params: ResponderLeadParams): Promise<void> {
     palavraCta: palavraCta ?? null,
     origem: origem ?? "pessoa_escreveu",
     modeloPlanilha: modeloPrimeiroContatoRecebido(historico),
+    respostaAnteriorInterrompida: respostaAnteriorInterrompida(historico),
   });
 
   let saida: SaidaLead | null;

@@ -204,24 +204,29 @@ export function normalizarSaidaLead(bruto: unknown): SaidaLead | null {
   };
 }
 
-// Mais de MAX_MENSAGENS_POR_RESPOSTA: a última (normalmente a pergunta, com os
-// botões) fica como está e todas as anteriores viram uma só, separadas por
-// linha em branco. O mídia kit: no começo continua no começo, no fim continua
-// no fim, no meio vai para logo antes da última.
+// Mais de MAX_MENSAGENS_POR_RESPOSTA, sem perder texto. Preferência: a
+// primeira fica sozinha (pode ser o acolhimento, que não leva elogio da Dra.)
+// e as seguintes viram uma só, com os botões da última, se couber no limite
+// da Meta (1024 com botões, 4096 sem). Se não couber (ex.: textos fixos das
+// etapas 8 a 13), a última (a pergunta, com os botões) fica sozinha e as
+// anteriores viram uma. Mídia kit: no começo continua no começo, no fim
+// continua no fim, no meio vai para logo antes da segunda mensagem.
 export function limitarMensagensLead(
   mensagens: MensagemLead[],
   posicaoMidiaKit: number | null
 ): { mensagens: MensagemLead[]; posicaoMidiaKit: number | null } {
   if (mensagens.length <= MAX_MENSAGENS_POR_RESPOSTA) return { mensagens, posicaoMidiaKit };
+  const juntar = (lista: MensagemLead[]) => lista.map((m) => m.texto).join("\n\n");
   const ultima = mensagens[mensagens.length - 1];
-  const anteriores = mensagens.slice(0, -1);
-  const juntada: MensagemLead = {
-    texto: truncar(anteriores.map((m) => m.texto).join("\n\n"), MAX_CARACTERES_TEXTO),
-    botoes: [],
-  };
+  const restoJunto = juntar(mensagens.slice(1));
+  const limite = ultima.botoes.length > 0 ? MAX_CARACTERES_CORPO_BOTOES : MAX_CARACTERES_TEXTO;
+  const resultado =
+    Array.from(restoJunto).length <= limite
+      ? [mensagens[0], { texto: restoJunto, botoes: ultima.botoes }]
+      : [{ texto: truncar(juntar(mensagens.slice(0, -1)), MAX_CARACTERES_TEXTO), botoes: [] }, ultima];
   let posicao = posicaoMidiaKit;
   if (posicao !== null) posicao = posicao === 0 ? 0 : posicao >= mensagens.length ? 2 : 1;
-  return { mensagens: [juntada, ultima], posicaoMidiaKit: posicao };
+  return { mensagens: resultado, posicaoMidiaKit: posicao };
 }
 
 // ---------------------------------------------------------------------------
@@ -610,6 +615,26 @@ export function montarHistorico(
   return turnos;
 }
 
+// A última resposta da IA ficou pela metade? (§10.33) Verdade quando, antes
+// das mensagens novas da pessoa, a última saída da conversa é da IA e não
+// termina numa pergunta (texto com "?" no fim ou mensagem com botões) nem na
+// frase de retorno: é o que sobra quando a resposta é interrompida por
+// mensagem nova antes do convite. O PDF do mídia kit não conta.
+export function respostaAnteriorInterrompida(mensagens: MensagemHistorico[]): boolean {
+  let i = mensagens.length - 1;
+  let novas = 0;
+  while (i >= 0 && mensagens[i].direcao === "entrada") {
+    if (entradaDisparaResposta(mensagens[i])) novas++;
+    i--;
+  }
+  while (i >= 0 && mensagens[i].direcao === "saida" && mensagens[i].respondidaPorIa && mensagens[i].tipo === "documento") i--;
+  const ultima = mensagens[i];
+  if (novas === 0 || !ultima || ultima.direcao !== "saida" || !ultima.respondidaPorIa) return false;
+  if (ultima.tipo === "botoes") return false;
+  const texto = ultima.texto.replace(/[\s\p{Extended_Pictographic}\uFE0F]+$/u, "");
+  return !texto.endsWith("?") && !ehFraseDeRetorno(texto);
+}
+
 export interface ContextoLead {
   agora: Date;
   nomeContato: string | null;
@@ -621,6 +646,8 @@ export interface ContextoLead {
   // "v2" = primeiro_contato_lead_v2, sem botões, que já pergunta a queixa
   // (§10.30). Ausente/null = modelo antigo, com botões.
   modeloPlanilha?: "v1" | "v2" | null;
+  // A última resposta da IA foi interrompida antes do fim (respostaAnteriorInterrompida).
+  respostaAnteriorInterrompida?: boolean;
 }
 
 // Bloco de contexto anexado ao system prompt a cada chamada.
@@ -646,6 +673,11 @@ export function montarContexto(ctx: ContextoLead): string {
     ...(ctx.origem === "planilha"
       ? [
           `- Modelo da planilha: ${ctx.modeloPlanilha === "v2" ? "v2 (sem botões; já perguntou as queixas ou objetivos com a voz)" : "v1 (com os botões QUERO SABER MAIS e AGORA NÃO)"}`,
+        ]
+      : []),
+    ...(ctx.respostaAnteriorInterrompida
+      ? [
+          "- Sua resposta anterior ficou pela metade: a pessoa escreveu de novo antes de você terminar. Considere todas as mensagens dela desde o começo da conversa, inclusive as que você já comentou: cite todas as queixas que ela contou (as antigas e a nova), sem repetir frase sua, e continue o roteiro de onde parou, até a próxima pergunta.",
         ]
       : []),
     "",

@@ -350,3 +350,102 @@ describe("webhook: modo paciente usa a mesma fila", () => {
     expect(enviados()).toEqual(["Oi, Roseane!", "Sua próxima sessão é quinta, às 10h."]);
   });
 });
+
+describe("caso de 21/12 (número de teste, rouquidão + sem voz + refluxo)", () => {
+  const TRES = ["oi, tenho rouquidão", "fico sem voz no fim do dia", "tamem tenho refluxo"];
+  const VALIDACAO =
+    "Israel, rouquidão, ficar sem voz no fim do dia e ainda o refluxo incomodam bastante. Para cuidar disso, você está no lugar certo: a Dra. Pâmela é expert em Comunicação e Voz profissional, com mais de 25 anos de experiência.";
+  const CONVITE = "O próximo passo é a avaliação com a Dra. Pâmela, pra chegarmos exatamente no que a sua voz precisa. Vamos agendar sua avaliação?";
+
+  async function mandarAsTres() {
+    // Mesmos intervalos do teste real (00:36:09, :16, :24), em escala.
+    await postar(payloadMensagens([texto(TRES[0])]));
+    await esperar(14);
+    await postar(payloadMensagens([texto(TRES[1])]));
+    await esperar(16);
+    await postar(payloadMensagens([texto(TRES[2])]));
+    await terminarTarefas();
+  }
+
+  function pacienteDoNumero(statusGeral: string) {
+    banco.prisma.paciente.linhas.push({
+      id: "p1", clinicaId: "cli1", telefone: TELEFONE, statusGeral, nome: "Israel Lopes teste",
+      tipoSessao: null, pacotes: [], agendamentos: [],
+    });
+  }
+
+  it("como LEAD: uma resposta só, com as 3 mensagens, que segue o roteiro sem passar para humano", async () => {
+    anthropic.create.mockResolvedValue({
+      stop_reason: "end_turn",
+      content: [{ type: "text", text: JSON.stringify({
+        mensagens: [{ texto: VALIDACAO, botoes: [], enviarMidiaKitDepois: true }, { texto: CONVITE, botoes: ["SIM", "TIRAR DÚVIDAS"] }],
+        passarParaHumano: null, encerrar: false, acolhimentoTriste: false,
+      }) }],
+    });
+    await mandarAsTres();
+
+    expect(anthropic.create).toHaveBeenCalledTimes(1);
+    const chamada = anthropic.create.mock.calls[0][0];
+    expect(chamada.system).toContain("Instruções da IA — modo LEAD");
+    expect(chamada.system).toContain("**Queixa de saúde ligada à voz**");
+    expect(ultimaFalaDaPessoa(0).content).toBe(TRES.join("\n"));
+    expect(enviados()).toEqual([VALIDACAO, CONVITE]);
+    expect(envio.enviarDocumento).toHaveBeenCalledTimes(1);
+    expect(conversa().estado).toBe("aberta");
+  });
+
+  it("interrompida depois do acolhimento: a resposta seguinte lê as 3 mensagens e recebe o aviso para continuar o roteiro", async () => {
+    const ACOLHIMENTO = "Israel, perder a voz no fim do dia e lidar com rouquidão é bem incômodo mesmo.";
+    anthropic.create
+      .mockResolvedValueOnce(respostaIa([{ texto: ACOLHIMENTO }, { texto: CONVITE, botoes: ["SIM", "TIRAR DÚVIDAS"] }]))
+      .mockResolvedValueOnce(respostaIa([{ texto: VALIDACAO }, { texto: CONVITE, botoes: ["SIM", "TIRAR DÚVIDAS"] }]));
+    let terceira: Promise<unknown> | null = null;
+    envio.enviarMensagemLivre.mockImplementation(async (_tel: string, t: string) => {
+      if (t === ACOLHIMENTO && !terceira) {
+        terceira = esperar(5).then(() => postar(payloadMensagens([texto(TRES[2])])));
+        await terceira;
+      }
+      return { sucesso: true, wamid: `wamid.out.${t.length}` };
+    });
+    await postar(payloadMensagens([texto(TRES[0])]));
+    await esperar(10);
+    await postar(payloadMensagens([texto(TRES[1])]));
+    await terminarTarefas();
+
+    expect(anthropic.create).toHaveBeenCalledTimes(2);
+    expect(anthropic.create.mock.calls[0][0].system).not.toContain("Sua resposta anterior ficou pela metade");
+    const segunda = anthropic.create.mock.calls[1][0];
+    expect(segunda.system).toContain("Sua resposta anterior ficou pela metade");
+    expect(segunda.messages).toEqual([
+      { role: "user", content: `${TRES[0]}\n${TRES[1]}` },
+      { role: "assistant", content: ACOLHIMENTO },
+      { role: "user", content: TRES[2] },
+    ]);
+    expect(enviados()).toEqual([ACOLHIMENTO, VALIDACAO, CONVITE]);
+    expect(conversa().estado).toBe("aberta");
+  });
+
+  it("o que aconteceu no teste real: o número tem cadastro de paciente ATIVO, então quem responde é a IA do paciente", async () => {
+    vi.stubEnv("WHATSAPP_IA_PACIENTE_ATIVA", "true");
+    vi.stubEnv("WHATSAPP_LEAD_TESTE_NUMEROS", TELEFONE);
+    pacienteDoNumero("ATIVO");
+    anthropic.create.mockResolvedValue({
+      stop_reason: "end_turn",
+      content: [{ type: "text", text: JSON.stringify({ mensagens: ["Israel, perder a voz no fim do dia e lidar com rouquidão é bem incômodo mesmo.", "Vamos verificar aqui e já te retornamos 🙏"], passarParaHumano: { resumo: "rouquidão e refluxo" }, acolhimentoTriste: false }) }],
+    });
+    await mandarAsTres();
+
+    expect(anthropic.create).toHaveBeenCalledTimes(1);
+    expect(anthropic.create.mock.calls[0][0].system).toContain("Instruções da IA — modo PACIENTE");
+  });
+
+  it("com o cadastro FINALIZADO, o mesmo número vai para a IA do lead", async () => {
+    vi.stubEnv("WHATSAPP_IA_PACIENTE_ATIVA", "true");
+    vi.stubEnv("WHATSAPP_LEAD_TESTE_NUMEROS", TELEFONE);
+    pacienteDoNumero("FINALIZADO");
+    await mandarAsTres();
+
+    expect(anthropic.create).toHaveBeenCalledTimes(1);
+    expect(anthropic.create.mock.calls[0][0].system).toContain("Instruções da IA — modo LEAD");
+  });
+});

@@ -1076,6 +1076,16 @@ Envs: `WHATSAPP_AVISO_ATRASO_MODELO_ATIVO`, `WHATSAPP_NUMERO_JUBA` (novas; ausen
 
 **Env nova**: `WHATSAPP_IA_ESPERA_SEGUNDOS` (opcional; ausente = 25).
 
+**Teste de 21/12 (número de teste, "oi, tenho rouquidão" / "fico sem voz no fim do dia" / "tamem tenho refluxo", às :09, :16 e :24 s)**: a espera funcionou. As chamadas da 1ª e da 2ª desistiram e só a da 3ª respondeu (1º envio às :58 s = 25 s de espera + IA + "digitando"). Houve uma execução só, sem interrupção. Quem respondeu foi a **IA do paciente**, não a do lead: o número tem cadastro de paciente **ATIVO** ("Israel Lopes teste") e, com `WHATSAPP_IA_PACIENTE_ATIVA`, paciente ativo vai para o modo paciente mesmo sendo número de teste (§10.22). O prompt do paciente manda encaminhar "qualquer questão de saúde"; rodado com as 3 mensagens, deu palavra por palavra o acolhimento + "Vamos verificar aqui e já te retornamos 🙏" que chegou. O modo paciente não mudou. Para testar como lead, o cadastro precisa estar FINALIZADO ou CANCELADO.
+
+**Lead: queixa de saúde ligada à voz** (prompt `lead-consultorio.md`): refluxo, esofagite, gastrite, rinite, fenda, nódulo, pólipo, cirurgia/intubação que afetou a voz etc. são queixa normal. A IA acolhe em 1 frase citando as queixas e segue o bloco 4 a 7. Não é "situação triste" e não é motivo de passagem. A passagem por saúde ficou só para urgência ("precisa de atendimento médico agora"). Com várias queixas em mensagens separadas, a IA cita todas.
+
+**Resposta interrompida** (`respostaAnteriorInterrompida`, `leadRegras.ts`): se, antes das mensagens novas da pessoa, a última saída é da IA e não termina em pergunta, botões ou frase de retorno (o PDF não conta), o contexto ganha "Sua resposta anterior ficou pela metade…". A IA considera todas as mensagens, cita todas as queixas (antigas e nova) e continua o roteiro até a próxima pergunta. O histórico completo já ia para a IA; o aviso evita que ela recomece ou pare no acolhimento.
+
+**Junção de balões** (`limitarMensagensLead`, revisada): com mais de 2, a 1ª fica sozinha (pode ser o acolhimento, que não leva elogio da Dra.) e as seguintes viram uma, com os botões da última, se couber (1024 com botões). Senão, como antes: a última sozinha e as anteriores juntas.
+
+**Testes**: `route.test.ts`, bloco "caso de 21/12": como lead, 1 resposta com as 3 mensagens, sem passagem; interrompida depois do acolhimento, a seguinte recebe o aviso e as 3 mensagens; cadastro ATIVO → IA do paciente; FINALIZADO → IA do lead. Avaliação com a IA real: `queixaSaudeLead.eval.test.ts` (`AVALIAR_IA=1`).
+
 **Testes**: `src/app/api/whatsapp/webhook/route.test.ts` (webhook de ponta a ponta com banco em memória, `prismaMemoria.testeUtil.ts`: mesmo wamid em sequência e em paralelo, 200 antes da IA, edição durante a espera e depois da resposta, `unsupported`/edit, `revoke`, 3 mensagens seguidas → 1 resposta com as 3, mensagem nova no meio do envio, trava ocupada, paciente); `leadRegras.test.ts` (espera, histórico, limite de 2, sem repetição, prompt); `edicaoMensagem.test.ts`.
 
 ### 10.3 Regras de negócio centrais
