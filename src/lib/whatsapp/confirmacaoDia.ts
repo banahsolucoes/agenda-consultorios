@@ -123,12 +123,15 @@ export function calcularPrazoConfirmacao(p: {
 // ---------------------------------------------------------------------------
 // Textos (precisam bater exatamente com o aprovado / pedido)
 
+// Linha do "Importante" editada na Meta em 2026-12 ("liberado para outro paciente").
 const TEXTO_MODELO =
-  "Oiê, {{1}}! Tudo bem? 🌸\n\nEstamos passando para confirmar a sua sessão com a Dra. Pâmela Rachid no dia *{{2}}*, às *{{3}}*. 🗓\n\nPodemos confirmar? ✅\n\n⚠️ *Importante:* caso não haja confirmação até hoje, às *{{4}}*, o horário será automaticamente cancelado.";
+  "Oiê, {{1}}! Tudo bem? 🌸\n\nEstamos passando para confirmar a sua sessão com a Dra. Pâmela Rachid no dia *{{2}}*, às *{{3}}*. 🗓\n\nPodemos confirmar? ✅\n\n⚠️ *Importante:* se não houver confirmação até hoje, às *{{4}}*, o horário será liberado para outro paciente.";
 
-// Corpo do confirmacao_sessao_dia_v2 (a cadastrar na Meta): {{4}} é o prazo inteiro.
+// Corpo do confirmacao_sessao_dia_v2 (a cadastrar na Meta, texto de 2026-12-21):
+// {{4}} é o prazo inteiro. Botões de resposta rápida, nesta ordem: "SIM, confirmo"
+// e "NÃO, preciso remarcar".
 const TEXTO_MODELO_V2 =
-  "Oiê, {{1}}! Tudo bem? 🌸\n\nEstamos passando para confirmar a sua sessão com a Dra. Pâmela Rachid no dia *{{2}}*, às *{{3}}*. 🗓\n\nPodemos confirmar? ✅\n\n⚠️ *Importante:* caso não haja confirmação até *{{4}}*, o horário será liberado.\n\n👇 Toque em uma das opções abaixo para responder.";
+  "Oiê, {{1}}! Tudo bem? 🌸\n\nEstamos passando para confirmar a sua sessão com a Dra. Pâmela Rachid no dia *{{2}}*, às *{{3}}*. 🗓\n\nPodemos confirmar? ✅\n\n⚠️ *Importante:* se não houver confirmação até *{{4}}*, o horário será liberado para outro paciente.\n\n👇 Toque em uma das opções abaixo para responder.";
 
 export function parametrosModeloConfirmacaoDia(p: {
   primeiroNome: string;
@@ -326,8 +329,9 @@ export function lerPayloadConfirmacaoDia(
 // Clique no botão sem payload nosso (ex.: payload padrão = texto do botão).
 export function respostaPeloTextoDoBotao(texto: string): RespostaConfirmacao | null {
   const t = normalizarResposta(texto);
-  if (t === "sim") return "SIM";
-  if (t === "nao") return "NAO";
+  // "SIM"/"NÃO" (modelo antigo) e "SIM, confirmo"/"NÃO, preciso remarcar" (v2).
+  if (t === "sim" || t === "sim confirmo") return "SIM";
+  if (t === "nao" || t === "nao preciso remarcar") return "NAO";
   return null;
 }
 

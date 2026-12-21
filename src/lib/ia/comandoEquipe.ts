@@ -476,9 +476,7 @@ async function avisarPaciente(p: {
   const resultado =
     plano.via === "livre"
       ? await enviarMensagemLivre(telefone, plano.texto, canal)
-      : plano.sufixoBotaoUrl
-        ? await enviarTemplateCorpoBotaoUrl(telefone, plano.template, plano.parametros, plano.sufixoBotaoUrl, canal)
-        : await enviarTemplateCorpo(telefone, plano.template, plano.parametros, canal);
+      : await enviarTemplateCorpoBotaoUrl(telefone, plano.template, plano.parametros, plano.sufixoBotaoUrl, canal);
   if (!resultado.sucesso) {
     await registrarLog(clinicaId, null, LOG_AVISO_SALA, `FALHA ao avisar ${sessao.nome} (sessão ${sessao.id}): ${resultado.erro}`);
     return `Não consegui avisar ${sessao.nome}: ${resultado.erro ?? "falha no envio"}.`;

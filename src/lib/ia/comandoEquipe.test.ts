@@ -217,13 +217,13 @@ describe("processarComandoEquipe", () => {
       expect(auditoria.registrarLog).toHaveBeenCalledWith("cli1", null, "WHATSAPP_AVISO_SALA", expect.stringContaining("NÃO enviado para Ana Souza"));
     });
 
-    it("janela fechada e v2 ativo: modelo aviso_dra_na_sala_v2", async () => {
+    it("janela fechada e v2 ativo: modelo aviso_dra_na_sala_v3", async () => {
       vi.stubEnv("WHATSAPP_AVISO_SALA_V2_ATIVO", "true");
       prisma.conversaWhatsapp.findMany.mockResolvedValue([]);
       prisma.agendamento.findMany.mockResolvedValue([agendamento("a1", "Ana Souza", 5)]);
       ia({ acao: "AVISAR_NA_SALA", paciente: null, opcao: null });
       await processarComandoEquipe(paramsJuba);
-      expect(envio.enviarTemplateCorpoBotaoUrl).toHaveBeenCalledWith(PACIENTE, "aviso_dra_na_sala_v2", ["Ana"], "abc-defg-hij", canal);
+      expect(envio.enviarTemplateCorpoBotaoUrl).toHaveBeenCalledWith(PACIENTE, "aviso_dra_na_sala_v3", ["Ana"], "abc-defg-hij", canal);
       expect(textosEnviados()).toEqual([[JUBA, "Avisei Ana Souza ✅ (por modelo, janela de 24h fechada)"]]);
     });
   });

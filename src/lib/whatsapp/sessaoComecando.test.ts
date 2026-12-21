@@ -99,7 +99,7 @@ describe("regras gerais", () => {
 });
 
 describe("sessao_comecando_v2", () => {
-  it("flag desligada por padrão; ligada → _v2, mesmo cabeçalho e botão, linha do botão no fim", () => {
+  it("flag desligada por padrão; ligada → _v2 aprovado: sem cabeçalho, botão Entrar na sessão", () => {
     expect(modeloSessaoComecandoV2Ativo({})).toBe(false);
     expect(modeloSessaoComecandoV2Ativo({ WHATSAPP_SESSAO_COMECANDO_V2_ATIVO: "true" })).toBe(true);
     expect(planejarSessaoComecando("Ana", "https://meet.google.com/abc-defg-hij", true)).toEqual({
@@ -107,7 +107,7 @@ describe("sessao_comecando_v2", () => {
       parametros: ["Ana"],
       sufixoBotaoUrl: "abc-defg-hij",
       texto:
-        "*Sessão da Fono Pâmela Rachid*\nOlá, Ana! ✨ Sua sessão com a Dra. Pâmela já vai começar. Aguarde a liberação para entrar na sala. Até já! 💜\n\n👇 Toque no botão abaixo para acessar.\n[botão Acessar a Sessão: https://meet.google.com/abc-defg-hij]",
+        "Olá, Ana! ✨ Sua sessão já vai começar.\n\n👇 Toque agora no botão abaixo para entrar e aguarde: a Dra. vai liberar sua entrada em instantes.\n\nAté já! 💜\n[botão Entrar na sessão: https://meet.google.com/abc-defg-hij]",
     });
   });
 });

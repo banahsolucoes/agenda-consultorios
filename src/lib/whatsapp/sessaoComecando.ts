@@ -16,11 +16,13 @@ export const CABECALHO_SESSAO_COMECANDO = "Sessão da Fono Pâmela Rachid";
 export const BOTAO_SESSAO_COMECANDO = "Acessar a Sessão";
 export const TEXTO_MODELO_SESSAO_COMECANDO =
   "Olá, {{1}}! ✨ Sua sessão com a Dra. Pâmela já vai começar. Clique abaixo e aguarde a liberação para entrar na sala. Até já! 💜";
-// _v2: mesmo cabeçalho e botão; sem "Clique abaixo" e com a linha do botão no
-// fim. Só com WHATSAPP_SESSAO_COMECANDO_V2_ATIVO = "true" (ausente = atual).
+// _v2 (aprovado): SEM cabeçalho, corpo sem nome da profissional e botão
+// "Entrar na sessão". Só com WHATSAPP_SESSAO_COMECANDO_V2_ATIVO = "true"
+// (ausente = atual).
 export const TEMPLATE_SESSAO_COMECANDO_V2 = "sessao_comecando_v2";
+export const BOTAO_SESSAO_COMECANDO_V2 = "Entrar na sessão";
 export const TEXTO_MODELO_SESSAO_COMECANDO_V2 =
-  "Olá, {{1}}! ✨ Sua sessão com a Dra. Pâmela já vai começar. Aguarde a liberação para entrar na sala. Até já! 💜\n\n👇 Toque no botão abaixo para acessar.";
+  "Olá, {{1}}! ✨ Sua sessão já vai começar.\n\n👇 Toque agora no botão abaixo para entrar e aguarde: a Dra. vai liberar sua entrada em instantes.\n\nAté já! 💜";
 
 export function modeloSessaoComecandoV2Ativo(env: Record<string, string | undefined>): boolean {
   return env.WHATSAPP_SESSAO_COMECANDO_V2_ATIVO === "true";
@@ -119,6 +121,8 @@ export function planejarSessaoComecando(primeiroNome: string, linkMeet: string, 
     nomeTemplate: v2 ? TEMPLATE_SESSAO_COMECANDO_V2 : TEMPLATE_SESSAO_COMECANDO,
     parametros: [primeiroNome],
     sufixoBotaoUrl: codigo,
-    texto: `*${CABECALHO_SESSAO_COMECANDO}*\n${corpo}\n[botão ${BOTAO_SESSAO_COMECANDO}: ${linkMeet.trim()}]`,
+    texto: v2
+      ? `${corpo}\n[botão ${BOTAO_SESSAO_COMECANDO_V2}: ${linkMeet.trim()}]`
+      : `*${CABECALHO_SESSAO_COMECANDO}*\n${corpo}\n[botão ${BOTAO_SESSAO_COMECANDO}: ${linkMeet.trim()}]`,
   };
 }

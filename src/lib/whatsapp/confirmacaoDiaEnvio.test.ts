@@ -692,7 +692,7 @@ describe("enviarConfirmacaoDia: modelo v2 com prazo calculado", () => {
     expect(prisma.mensagemWhatsapp.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         tipo: "confirmacao_sessao_dia",
-        texto: expect.stringContaining("caso não haja confirmação até *amanhã (27/11), às 12h30*"),
+        texto: expect.stringContaining("se não houver confirmação até *amanhã (27/11), às 12h30*, o horário será liberado para outro paciente."),
       }),
     });
   });

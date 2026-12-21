@@ -15,10 +15,9 @@ import {
   textoAvisoAtraso,
   textoTempoAtraso,
   TEMPLATE_AVISO_SALA,
-  TEMPLATE_AVISO_SALA_SEM_LINK,
-  TEMPLATE_AVISO_SALA_SEM_LINK_V2,
-  TEMPLATE_AVISO_SALA_V2,
+  TEMPLATE_AVISO_SALA_V3,
   TEXTO_JANELA_FECHADA_OUTRA_PROFISSIONAL,
+  TEXTO_PRESENCIAL_SEM_AVISO_SALA,
   avisoSalaModeloAtivo,
   avisoSalaV2Ativo,
   casaNome,
@@ -302,16 +301,22 @@ describe("aviso à paciente", () => {
     });
   });
 
-  it("janela aberta, presencial: só o texto", () => {
-    const p = planejarAvisoSala({ sessao: sessao("a", "Ana Souza", 0, { ehOnline: false }), janelaAberta: true, modeloAtivo: false });
-    expect(p).toMatchObject({ via: "livre", texto: "Olá, Ana! A Dra. já está na sala te esperando 😊", semLink: false });
+  it("presencial: nunca avisa (janela aberta ou fechada, qualquer flag) e responde que não precisa", () => {
+    for (const janelaAberta of [true, false]) {
+      for (const modeloV2Ativo of [true, false]) {
+        expect(
+          planejarAvisoSala({ sessao: sessao("a", "Ana Souza", 0, { ehOnline: false }), janelaAberta, modeloAtivo: true, modeloV2Ativo })
+        ).toMatchObject({ via: "nao_enviar", respostaEquipe: TEXTO_PRESENCIAL_SEM_AVISO_SALA });
+      }
+    }
+    expect(TEXTO_PRESENCIAL_SEM_AVISO_SALA).toBe("Sessão presencial não precisa de aviso de sala. Não enviei nada.");
   });
 
   it("janela fechada e modelo desligado: não envia", () => {
     expect(planejarAvisoSala({ sessao: sessao("a", "Ana", 0), janelaAberta: false, modeloAtivo: false }).via).toBe("nao_enviar");
   });
 
-  it("janela fechada e modelo ativo: botão com o código do Meet; sem link no padrão → variante sem link", () => {
+  it("janela fechada e modelo ativo: botão com o código do Meet; sem link no padrão → não envia e pede ligação", () => {
     expect(planejarAvisoSala({ sessao: sessao("a", "Ana Souza", 0), janelaAberta: false, modeloAtivo: true })).toMatchObject({
       via: "modelo",
       template: TEMPLATE_AVISO_SALA,
@@ -321,19 +326,18 @@ describe("aviso à paciente", () => {
       texto:
         "Olá, Ana! A Dra. Pâmela já está na sala te esperando 😊.\n\nToque no botão abaixo para entrar na sessão.\n[botão Entrar na Sessão: https://meet.google.com/abc-defg-hij]",
     });
-    expect(planejarAvisoSala({ sessao: sessao("a", "Ana", 0, { linkMeet: "https://zoom.us/x" }), janelaAberta: false, modeloAtivo: true })).toMatchObject({
-      via: "modelo",
-      template: TEMPLATE_AVISO_SALA_SEM_LINK,
-      sufixoBotaoUrl: null,
-      semLink: true,
-    });
-  });
-
-  it("modelo antigo (pedido da Pâmela): o histórico grava o corpo com o nome dela", () => {
-    expect(planejarAvisoSala({ sessao: sessao("a", "Ana", 0, { ehOnline: false }), janelaAberta: false, modeloAtivo: true })).toMatchObject({
-      template: TEMPLATE_AVISO_SALA_SEM_LINK,
-      texto: "Olá, Ana! A Dra. Pâmela já está na sala te esperando 😊",
-    });
+    for (const modeloV2Ativo of [true, false]) {
+      for (const linkMeet of ["https://zoom.us/x", null]) {
+        expect(
+          planejarAvisoSala({ sessao: sessao("a", "Ana", 0, { linkMeet }), janelaAberta: false, modeloAtivo: true, modeloV2Ativo })
+        ).toEqual({
+          via: "nao_enviar",
+          motivo: expect.stringContaining("não há modelo sem link"),
+          respostaEquipe:
+            "Não consegui avisar Ana: a conversa está fechada e a sessão não tem link do Meet no padrão meet.google.com. Avise por ligação.",
+        });
+      }
+    }
   });
 
   it("janela fechada, pedido de outra profissional, v2 desligado: não envia (mesmo com o modelo antigo ativo)", () => {
@@ -350,22 +354,21 @@ describe("aviso à paciente", () => {
     });
   });
 
-  it("janela fechada e v2 ativo: modelos _v2 sem nome, para qualquer profissional (mesmo com o antigo desligado)", () => {
+  it("janela fechada e v2 ativo: aviso_dra_na_sala_v3 sem nome, para qualquer profissional (mesmo com o antigo desligado)", () => {
     for (const pedidoDaPamela of [true, false]) {
       expect(
         planejarAvisoSala({ sessao: sessao("a", "Ana Souza", 0), janelaAberta: false, modeloAtivo: false, modeloV2Ativo: true, pedidoDaPamela })
       ).toMatchObject({
         via: "modelo",
-        template: TEMPLATE_AVISO_SALA_V2,
+        template: TEMPLATE_AVISO_SALA_V3,
         parametros: ["Ana"],
         sufixoBotaoUrl: "abc-defg-hij",
+        // Corpo aprovado do aviso_dra_na_sala_v3.
         texto:
-          "Olá, Ana! A Dra. já está na sala te esperando 😊\n\n👇 Toque no botão abaixo para acessar.\n[botão Entrar na sessão: https://meet.google.com/abc-defg-hij]",
+          "Olá, Ana! A Dra. já está na sala te esperando 😊\n\n👇 Toque no botão abaixo para entrar na sala.\n[botão Entrar na sessão: https://meet.google.com/abc-defg-hij]",
       });
-      expect(
-        planejarAvisoSala({ sessao: sessao("a", "Ana", 0, { ehOnline: false }), janelaAberta: false, modeloAtivo: true, modeloV2Ativo: true, pedidoDaPamela })
-      ).toMatchObject({ via: "modelo", template: TEMPLATE_AVISO_SALA_SEM_LINK_V2, texto: "Olá, Ana! A Dra. já está na sala te esperando 😊" });
     }
+    expect(TEMPLATE_AVISO_SALA_V3).toBe("aviso_dra_na_sala_v3");
   });
 
   it("resposta à equipe", () => {

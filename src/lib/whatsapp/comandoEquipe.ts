@@ -30,16 +30,22 @@ export const LOG_AVISO_ATRASO = "WHATSAPP_AVISO_ATRASO";
 // ("10 minutos"), {{3}} novo horário (início da sessão + atraso, "10h15").
 export const TEMPLATE_AVISO_ATRASO = "aviso_atraso";
 
-// Modelos de Utilidade. Os originais têm "Dra. Pâmela" fixo no corpo: só
-// servem para pedido da Pâmela (WHATSAPP_NUMERO_PAMELA). Os _v2 dizem só
-// "Dra." e servem para qualquer profissional (WHATSAPP_AVISO_SALA_V2_ATIVO).
+// Modelos de Utilidade, só com botão do Meet (não há variante sem link). O
+// original tem "Dra. Pâmela" fixo no corpo: só serve para pedido da Pâmela
+// (WHATSAPP_NUMERO_PAMELA). O _v3 (aprovado em 2026-12; o _v2 nunca existiu
+// na Meta) diz só "Dra." e serve para qualquer profissional; liga com
+// WHATSAPP_AVISO_SALA_V2_ATIVO (nome da variável mantido).
 export const TEMPLATE_AVISO_SALA = "aviso_dra_na_sala"; // botão URL https://meet.google.com/{{1}}
-export const TEMPLATE_AVISO_SALA_SEM_LINK = "aviso_dra_na_sala_sem_link"; // presencial ou link fora do padrão
-export const TEMPLATE_AVISO_SALA_V2 = "aviso_dra_na_sala_v2"; // botão URL https://meet.google.com/{{1}}
-export const TEMPLATE_AVISO_SALA_SEM_LINK_V2 = "aviso_dra_na_sala_sem_link_v2";
+export const TEMPLATE_AVISO_SALA_V3 = "aviso_dra_na_sala_v3"; // botão URL https://meet.google.com/{{1}}
 // Resposta a quem pediu quando o modelo com o nome da Pâmela não pode ser usado.
 export const TEXTO_JANELA_FECHADA_OUTRA_PROFISSIONAL =
   "Não consegui avisar a paciente: a conversa dela no WhatsApp está fechada. Avise por ligação.";
+// Sessão presencial não tem aviso de sala (nem texto livre nem modelo).
+export const TEXTO_PRESENCIAL_SEM_AVISO_SALA = "Sessão presencial não precisa de aviso de sala. Não enviei nada.";
+// Online sem link do Meet no padrão, com a janela fechada: não há modelo sem botão.
+export function textoAvisoSalaSemLinkJanelaFechada(nome: string): string {
+  return `Não consegui avisar ${nome}: a conversa está fechada e a sessão não tem link do Meet no padrão meet.google.com. Avise por ligação.`;
+}
 
 // Sessão "da vez" (ver sessoesDaVez): começou há até TOLERANCIA_ATRASO_MIN
 // (paciente atrasado), ou começa nos próximos JANELA_PROXIMA_SESSAO_MIN, ou
@@ -390,35 +396,30 @@ export function textoAvisoSala(nome: string): string {
   return `Olá, ${primeiroNome(nome)}! A Dra. já está na sala te esperando 😊`;
 }
 
-// Corpo dos modelos antigos (aviso_dra_na_sala*), com o nome fixo: é o que a
-// paciente vê, gravado no histórico.
-function textoAvisoSalaModeloAntigo(nome: string): string {
-  return `Olá, ${primeiroNome(nome)}! A Dra. Pâmela já está na sala te esperando 😊`;
-}
-
-// Corpos dos modelos com botão, iguais aos da Meta (o histórico grava o que a
-// paciente vê): aviso_dra_na_sala (aprovado) e aviso_dra_na_sala_v2.
-function textoAvisoSalaModeloComLink(nome: string, v2: boolean): string {
-  return v2
-    ? `${textoAvisoSala(nome)}\n\n👇 Toque no botão abaixo para acessar.`
-    : `${textoAvisoSalaModeloAntigo(nome)}.\n\nToque no botão abaixo para entrar na sessão.`;
+// Corpos dos modelos com botão, iguais aos aprovados na Meta (o histórico
+// grava o que a paciente vê): aviso_dra_na_sala e aviso_dra_na_sala_v3.
+function textoAvisoSalaModeloComLink(nome: string, v3: boolean): string {
+  return v3
+    ? `${textoAvisoSala(nome)}\n\n👇 Toque no botão abaixo para entrar na sala.`
+    : `Olá, ${primeiroNome(nome)}! A Dra. Pâmela já está na sala te esperando 😊.\n\nToque no botão abaixo para entrar na sessão.`;
 }
 
 export type PlanoAvisoSala =
   | { via: "livre"; texto: string; semLink: boolean }
-  | { via: "modelo"; template: string; parametros: string[]; sufixoBotaoUrl: string | null; texto: string; semLink: boolean }
+  | { via: "modelo"; template: string; parametros: string[]; sufixoBotaoUrl: string; texto: string; semLink: false }
   // respostaEquipe: texto exato para quem pediu (senão, o padrão com o motivo).
   | { via: "nao_enviar"; motivo: string; respostaEquipe?: string };
 
-// Janela aberta → texto livre (com o link, se online), para qualquer
-// profissional. Fechada → modelo de Utilidade, com botão do Meet se o link
-// estiver no padrão, senão a variante sem link:
-//   - WHATSAPP_AVISO_SALA_V2_ATIVO=true → modelos _v2 (sem nome), para todas;
-//   - senão, pedido da Pâmela → modelos antigos (com o nome dela), só com
-//     WHATSAPP_AVISO_SALA_MODELO_ATIVO=true, como antes;
+// Presencial (TipoSessao.ehOnline === false) → nunca avisa: responde que não
+// precisa. Janela aberta → texto livre (com o link, se houver), para qualquer
+// profissional. Fechada → só modelo com botão do Meet (link no padrão); sem
+// link no padrão → não envia e pede ligação:
+//   - WHATSAPP_AVISO_SALA_V2_ATIVO=true → aviso_dra_na_sala_v3 (sem nome), para todas;
+//   - senão, pedido da Pâmela → aviso_dra_na_sala (com o nome dela), só com
+//     WHATSAPP_AVISO_SALA_MODELO_ATIVO=true;
 //   - senão (outra profissional) → não envia: o modelo antigo diria
 //     "Dra. Pâmela" para a paciente de outra profissional.
-// pedidoDaPamela e modeloV2Ativo têm padrão "como antes da v2".
+// pedidoDaPamela e modeloV2Ativo têm padrão "como antes do v3".
 export function planejarAvisoSala(p: {
   sessao: SessaoCandidata;
   janelaAberta: boolean;
@@ -431,56 +432,45 @@ export function planejarAvisoSala(p: {
   const link = sessao.ehOnline ? sessao.linkMeet?.trim() || null : null;
   const semLink = Boolean(sessao.ehOnline) && !link;
 
+  if (sessao.ehOnline === false) {
+    return { via: "nao_enviar", motivo: "sessão presencial não tem aviso de sala", respostaEquipe: TEXTO_PRESENCIAL_SEM_AVISO_SALA };
+  }
+
   if (janelaAberta) {
     return { via: "livre", texto: link ? `${base}\n\nLink da sessão: ${link}` : base, semLink };
   }
 
-  let modelos: { comLink: string; semLink: string; corpo: string; corpoComLink: string; botao: string };
+  let modelo: { template: string; corpoComLink: string; botao: string };
   if (modeloV2Ativo) {
-    modelos = {
-      comLink: TEMPLATE_AVISO_SALA_V2,
-      semLink: TEMPLATE_AVISO_SALA_SEM_LINK_V2,
-      corpo: base,
-      corpoComLink: textoAvisoSalaModeloComLink(sessao.nome, true),
-      botao: "Entrar na sessão",
-    };
+    modelo = { template: TEMPLATE_AVISO_SALA_V3, corpoComLink: textoAvisoSalaModeloComLink(sessao.nome, true), botao: "Entrar na sessão" };
   } else if (!pedidoDaPamela) {
     return {
       via: "nao_enviar",
-      motivo: `a janela de 24h está fechada, o pedido não é da Pâmela e o modelo ${TEMPLATE_AVISO_SALA_V2} ainda não está ativo`,
+      motivo: `a janela de 24h está fechada, o pedido não é da Pâmela e o modelo ${TEMPLATE_AVISO_SALA_V3} ainda não está ativo`,
       respostaEquipe: TEXTO_JANELA_FECHADA_OUTRA_PROFISSIONAL,
     };
   } else if (!modeloAtivo) {
     return { via: "nao_enviar", motivo: `a janela de 24h está fechada e o modelo ${TEMPLATE_AVISO_SALA} ainda não está ativo` };
   } else {
-    modelos = {
-      comLink: TEMPLATE_AVISO_SALA,
-      semLink: TEMPLATE_AVISO_SALA_SEM_LINK,
-      corpo: textoAvisoSalaModeloAntigo(sessao.nome),
-      corpoComLink: textoAvisoSalaModeloComLink(sessao.nome, false),
-      botao: "Entrar na Sessão",
-    };
+    modelo = { template: TEMPLATE_AVISO_SALA, corpoComLink: textoAvisoSalaModeloComLink(sessao.nome, false), botao: "Entrar na Sessão" };
   }
 
   const codigo = sessao.ehOnline ? codigoReuniaoMeet(link) : null;
-  if (codigo) {
+  if (!codigo) {
     return {
-      via: "modelo",
-      template: modelos.comLink,
-      parametros: [primeiroNome(sessao.nome)],
-      sufixoBotaoUrl: codigo,
-      // Corpo do modelo (o que a paciente vê), mais o link do botão.
-      texto: `${modelos.corpoComLink}\n[botão ${modelos.botao}: ${link}]`,
-      semLink: false,
+      via: "nao_enviar",
+      motivo: "a janela de 24h está fechada e a sessão não tem link do Meet no padrão (não há modelo sem link)",
+      respostaEquipe: textoAvisoSalaSemLinkJanelaFechada(sessao.nome),
     };
   }
   return {
     via: "modelo",
-    template: modelos.semLink,
+    template: modelo.template,
     parametros: [primeiroNome(sessao.nome)],
-    sufixoBotaoUrl: null,
-    texto: modelos.corpo,
-    semLink: Boolean(sessao.ehOnline),
+    sufixoBotaoUrl: codigo,
+    // Corpo do modelo (o que a paciente vê), mais o link do botão.
+    texto: `${modelo.corpoComLink}\n[botão ${modelo.botao}: ${link}]`,
+    semLink: false,
   };
 }
 

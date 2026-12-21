@@ -487,7 +487,7 @@ Detalhe técnico em `ARCHITECTURE.md` §10.17.
 
 ### 11.11 Confirmação do dia pelo número do consultório (2026-11-27)
 
-Na agenda, o botão **"Confirmação do dia"** abre uma janela em que a equipe escolhe a data (calendário de São Paulo; abre em amanhã). Antes de enviar, aparece a prévia: quem vai receber (nome, horário, telefone) e quem fica de fora, com o motivo (já confirmada, sem telefone, cancelada, arquivada, já recebeu confirmação, status diferente de "Agendada", reunião de mentoria). Ao clicar "Enviar", cada paciente recebe pelo **número do consultório** o modelo aprovado `confirmacao_sessao_dia`, com botões SIM / NÃO, e a tela mostra quantas foram enviadas e as falhas com o motivo. Cada sessão recebe a confirmação uma vez só.
+Na agenda, o botão **"Confirmação do dia"** abre uma janela em que a equipe escolhe a data (calendário de São Paulo; abre em amanhã). Antes de enviar, aparece a prévia: quem vai receber (nome, horário, telefone) e quem fica de fora, com o motivo (já confirmada, sem telefone, cancelada, arquivada, já recebeu confirmação, status diferente de "Agendada", reunião de mentoria). Ao clicar "Enviar", cada paciente recebe pelo **número do consultório** o modelo aprovado `confirmacao_sessao_dia`, com botões SIM / NÃO, e a tela mostra quantas foram enviadas e as falhas com o motivo. Cada sessão recebe a confirmação uma vez só. Desde 2026-12-21 o modelo diz: "⚠️ Importante: se não houver confirmação até hoje, às 17h, o horário será liberado para outro paciente." (o horário vem das configurações da clínica). **Versão nova `confirmacao_sessao_dia_v2`** (cadastrada na Meta em 2026-12-21, ligada só com `WHATSAPP_CONFIRMACAO_DIA_V2_ATIVO=true`; desligada = modelo atual): o prazo é calculado na hora do envio — enviado de manhã, "hoje, às 17h"; à tarde, "amanhã (dd/mm), às 17h"; se a sessão for antes disso, 2 horas antes dela — e a frase fica "⚠️ Importante: se não houver confirmação até {prazo}, o horário será liberado para outro paciente.", seguida de "👇 Toque em uma das opções abaixo para responder." e dos botões "SIM, confirmo" / "NÃO, preciso remarcar".
 
 - **SIM**: a sessão fica confirmada na agenda (e o ✅ aparece no Google) e o paciente recebe, nesta ordem: a confirmação com data e hora, a Política de Atendimento e o aviso de validade do pacote. Clicar SIM de novo não reenvia nada.
 - **NÃO**: a sessão não é confirmada. A Daiane responde "Sem problemas, {nome}! 😊 Quais dias e períodos (manhã ou tarde) ficam melhores para você? …". Quando a pessoa responde, ela manda "Perfeito! Vamos analisar a agenda da Dra. Pâmela e já te passamos um novo horário 😊" e a conversa passa para a equipe, com aviso no WhatsApp de notificação (nome, sessão original e a preferência informada). Se a resposta não trouxer preferência, a Daiane não responde e a equipe recebe o aviso do mesmo jeito.
@@ -587,6 +587,7 @@ Cerca de 2 minutos antes de cada sessão **online confirmada**, o paciente receb
 - **Frequência**: verificação a cada 1 minuto pelo cron-job.org, pegando sessões que começam entre 1 e 3 minutos depois.
 - **Histórico**: a mensagem aparece na conversa "Consultório" do paciente no inbox. É envio automático: não conta como "equipe escreveu" e não impede a IA de responder.
 - **Trava**: `WHATSAPP_SESSAO_COMECANDO_ATIVO` (desligada se ausente) — só ligar depois que a Meta aprovar o modelo.
+- **Versão nova `sessao_comecando_v2`** (aprovada em 2026-12-21; `WHATSAPP_SESSAO_COMECANDO_V2_ATIVO=true`): sem cabeçalho e sem nome da profissional: "Olá, {primeiro nome}! ✨ Sua sessão já vai começar. / 👇 Toque agora no botão abaixo para entrar e aguarde: a Dra. vai liberar sua entrada em instantes. / Até já! 💜" + botão **"Entrar na sessão"**.
 
 Detalhe técnico em `ARCHITECTURE.md` §10.25.
 
@@ -596,10 +597,11 @@ As fonoaudiólogas (Pâmela e, desde 2026-12-14, Juba/Dra. Juliana) escrevem par
 
 - **Quem pode**: os números de `WHATSAPP_NUMEROS_EQUIPE` (lista por vírgula). Todas têm os mesmos poderes.
 - **Sessões consideradas**: todas as sessões de hoje do consultório, de qualquer profissional (o sistema não sabe de quem é cada sessão). Se as duas tiverem sessão no mesmo horário, ele pergunta qual paciente, ou basta citar o nome da paciente no pedido.
+- **Sessão presencial** (desde 2026-12-21): não tem aviso de sala. O sistema não manda nada à paciente e responde "Sessão presencial não precisa de aviso de sala. Não enviei nada."
 - **Conversa da paciente aberta** (ela escreveu nas últimas 24h): sai o texto livre, para qualquer profissional.
-- **Conversa fechada**: só por modelo da Meta.
-  - Com os modelos novos `aviso_dra_na_sala_v2` / `aviso_dra_na_sala_sem_link_v2` ligados (`WHATSAPP_AVISO_SALA_V2_ATIVO=true`), qualquer profissional; o texto não tem nome.
-  - Enquanto estiverem desligados: pedido da Pâmela (número em `WHATSAPP_NUMERO_PAMELA`) usa os modelos antigos, que dizem "Dra. Pâmela", só se `WHATSAPP_AVISO_SALA_MODELO_ATIVO=true`; pedido de outra profissional não envia nada e responde "Não consegui avisar a paciente: a conversa dela no WhatsApp está fechada. Avise por ligação." (fica no log de auditoria).
+- **Conversa fechada**: só por modelo da Meta, sempre com o botão do Meet. Sessão online sem link `https://meet.google.com/...`: não envia e responde "Não consegui avisar {nome}: a conversa está fechada e a sessão não tem link do Meet no padrão meet.google.com. Avise por ligação."
+  - Com o modelo `aviso_dra_na_sala_v3` ligado (`WHATSAPP_AVISO_SALA_V2_ATIVO=true`), qualquer profissional; o texto não tem nome: "Olá, {primeiro nome}! A Dra. já está na sala te esperando 😊 / 👇 Toque no botão abaixo para entrar na sala." + botão.
+  - Enquanto estiver desligado: pedido da Pâmela (número em `WHATSAPP_NUMERO_PAMELA`) usa o modelo antigo `aviso_dra_na_sala`, que diz "Dra. Pâmela", só se `WHATSAPP_AVISO_SALA_MODELO_ATIVO=true`; pedido de outra profissional não envia nada e responde "Não consegui avisar a paciente: a conversa dela no WhatsApp está fechada. Avise por ligação." (fica no log de auditoria).
 - **Não repete**: a mesma sessão não recebe o aviso duas vezes em 10 minutos.
 
 **Perguntas sobre a agenda (2026-12-14)**: pelo mesmo número, a equipe pode perguntar e a IA responde em uma mensagem curta, com nome, dia e horário de São Paulo:

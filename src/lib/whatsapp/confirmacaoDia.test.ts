@@ -61,7 +61,7 @@ describe("textos", () => {
     const params = parametrosModeloConfirmacaoDia({ primeiroNome: "Ana", data: "28/11 (sexta-feira)", hora: "14h30", limite: "17h" });
     expect(params).toEqual(["Ana", "28/11 (sexta-feira)", "14h30", "17h"]);
     expect(textoModeloConfirmacaoDia(params)).toBe(
-      "Oiê, Ana! Tudo bem? 🌸\n\nEstamos passando para confirmar a sua sessão com a Dra. Pâmela Rachid no dia *28/11 (sexta-feira)*, às *14h30*. 🗓\n\nPodemos confirmar? ✅\n\n⚠️ *Importante:* caso não haja confirmação até hoje, às *17h*, o horário será automaticamente cancelado."
+      "Oiê, Ana! Tudo bem? 🌸\n\nEstamos passando para confirmar a sua sessão com a Dra. Pâmela Rachid no dia *28/11 (sexta-feira)*, às *14h30*. 🗓\n\nPodemos confirmar? ✅\n\n⚠️ *Importante:* se não houver confirmação até hoje, às *17h*, o horário será liberado para outro paciente."
     );
   });
 
@@ -137,6 +137,9 @@ describe("casamento da resposta", () => {
   it("texto do botão sem payload nosso", () => {
     expect(respostaPeloTextoDoBotao("SIM")).toBe("SIM");
     expect(respostaPeloTextoDoBotao("NÃO")).toBe("NAO");
+    // Botões do confirmacao_sessao_dia_v2.
+    expect(respostaPeloTextoDoBotao("SIM, confirmo")).toBe("SIM");
+    expect(respostaPeloTextoDoBotao("NÃO, preciso remarcar")).toBe("NAO");
     expect(respostaPeloTextoDoBotao("Talvez")).toBeNull();
   });
 
@@ -409,9 +412,9 @@ describe("prazo da confirmação (modelo v2, fuso de SP = UTC-3)", () => {
     expect(modeloConfirmacaoDiaV2Ativo({ WHATSAPP_CONFIRMACAO_DIA_V2_ATIVO: "true" })).toBe(true);
     const params = parametrosModeloConfirmacaoDia({ primeiroNome: "Ana", data: "21/12 (segunda-feira)", hora: "15h15", limite: "amanhã (17/12), às 17h" });
     expect(textoModeloConfirmacaoDia(params, true)).toBe(
-      "Oiê, Ana! Tudo bem? 🌸\n\nEstamos passando para confirmar a sua sessão com a Dra. Pâmela Rachid no dia *21/12 (segunda-feira)*, às *15h15*. 🗓\n\nPodemos confirmar? ✅\n\n⚠️ *Importante:* caso não haja confirmação até *amanhã (17/12), às 17h*, o horário será liberado.\n\n👇 Toque em uma das opções abaixo para responder."
+      "Oiê, Ana! Tudo bem? 🌸\n\nEstamos passando para confirmar a sua sessão com a Dra. Pâmela Rachid no dia *21/12 (segunda-feira)*, às *15h15*. 🗓\n\nPodemos confirmar? ✅\n\n⚠️ *Importante:* se não houver confirmação até *amanhã (17/12), às 17h*, o horário será liberado para outro paciente.\n\n👇 Toque em uma das opções abaixo para responder."
     );
-    // Modelo antigo continua igual.
-    expect(textoModeloConfirmacaoDia(params)).toContain("caso não haja confirmação até hoje, às *amanhã");
+    // Modelo antigo (confirmacao_sessao_dia) continua com o {{4}} depois de "hoje, às".
+    expect(textoModeloConfirmacaoDia(params)).toContain("se não houver confirmação até hoje, às *amanhã");
   });
 });
