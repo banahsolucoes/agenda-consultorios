@@ -974,3 +974,38 @@ model MentoriaComissao {
   @@index([contratoId])
   @@index([comissionadoId])
 }
+
+// ─── Curso Voz Exponencial (2026-12-21, ARCHITECTURE.md §18) ─────────────
+// Comprador do curso vendido pelo checkout da InfinitePay. O formulário do
+// site (pamelarachid.com.br) cria a linha em AGUARDANDO com nome, e-mail e
+// telefone, porque o webhook da InfinitePay não traz esses dados; o webhook
+// acha a linha pelo `pedido` (order_nsu). Não é paciente nem lead: o webhook
+// do WhatsApp não chama IA para telefone de aluno pago (§18).
+model AlunoCurso {
+  id                  String           @id @default(cuid())
+  nome                String
+  email               String
+  telefone            String // E.164 sem "+"
+  pedido              String           @unique // order_nsu enviado à InfinitePay
+  linkCheckout        String?
+  status              StatusAlunoCurso @default(AGUARDANDO)
+  valorCentavos       Int
+  transacaoNsu        String?
+  pagoEm              DateTime?
+  boasVindasEnviadaEm DateTime?
+  // Última aula avisada no WhatsApp (1 = boas-vindas, até 12).
+  ultimaAulaAvisada   Int              @default(0)
+  ultimoAvisoEm       DateTime?
+  ultimoErro          String?
+  criadoEm            DateTime         @default(now())
+  atualizadoEm        DateTime         @default(now()) @updatedAt
+
+  @@index([status])
+  @@index([telefone])
+}
+
+enum StatusAlunoCurso {
+  AGUARDANDO
+  PAGO
+  CANCELADO
+}

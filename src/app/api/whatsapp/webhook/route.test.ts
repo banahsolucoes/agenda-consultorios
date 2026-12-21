@@ -12,6 +12,7 @@ import { criarPrismaMemoria } from "./prismaMemoria.testeUtil";
 const banco = vi.hoisted(() => ({ prisma: null as any }));
 const tarefas = vi.hoisted(() => ({ lista: [] as Promise<unknown>[] }));
 const anthropic = vi.hoisted(() => ({ create: vi.fn() }));
+const curso = vi.hoisted(() => ({ ehAlunoDoCurso: vi.fn(async () => false) }));
 const envio = vi.hoisted(() => ({
   enviarDigitando: vi.fn(),
   enviarMensagemLivre: vi.fn(),
@@ -47,6 +48,7 @@ vi.mock("@/lib/whatsapp/confirmacaoDiaEnvio", () => ({ planejarRespostaConfirmac
 vi.mock("@/lib/whatsapp/lembrete30minEnvio", () => ({ houveLembrete30minRecente: vi.fn(async () => false) }));
 vi.mock("@/lib/whatsapp/leadsPlanilhaEnvio", () => ({ processarStatusLeadsPlanilha: vi.fn() }));
 vi.mock("@/lib/ia/comandoEquipe", () => ({ processarComandoEquipe: vi.fn() }));
+vi.mock("@/lib/curso/envio", () => curso);
 vi.mock("@/lib/ia/leadRegras", async (original) => ({
   ...(await original<typeof import("@/lib/ia/leadRegras")>()),
   tempoDigitacaoMs: () => 0,
@@ -137,6 +139,7 @@ const entradas = () => banco.prisma.mensagemWhatsapp.linhas.filter((m: any) => m
 
 beforeEach(() => {
   vi.clearAllMocks();
+  curso.ehAlunoDoCurso.mockResolvedValue(false);
   anthropic.create.mockReset(); // descarta respostas "Once" que sobraram de outro teste
   tarefas.lista = [];
   banco.prisma = criarPrismaMemoria();
@@ -185,6 +188,19 @@ describe("webhook: idempotência", () => {
     expect(anthropic.create).not.toHaveBeenCalled();
     await terminarTarefas();
     expect(anthropic.create).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("webhook: aluno do curso Voz Exponencial (§18)", () => {
+  it("mensagem de aluno pago é gravada, mas a IA do lead não responde", async () => {
+    curso.ehAlunoDoCurso.mockResolvedValue(true);
+    const r = await postar(payloadMensagens([texto("Oi, não achei a aula 2")]));
+    expect(r.status).toBe(200);
+    await terminarTarefas();
+    expect(entradas()).toHaveLength(1);
+    expect(curso.ehAlunoDoCurso).toHaveBeenCalledWith(TELEFONE);
+    expect(anthropic.create).not.toHaveBeenCalled();
+    expect(enviados()).toEqual([]);
   });
 });
 
