@@ -3,8 +3,18 @@ import { prisma } from "@/lib/prisma";
 import { getUsuarioLogado } from "@/lib/auth";
 import { registrarLog } from "@/lib/auditoria";
 import { ErroImportacao, lerEDeduplicarPlanilha, soDigitos } from "@/lib/importacao";
+import { criarPastasPacientesImportados } from "@/lib/pastaDriveImportacao";
 import { normalizarVazio } from "@/lib/validacao";
 import { telefoneParaImportar } from "@/lib/whatsapp/telefone";
+
+// A resposta sai em até ~50s (ORCAMENTO_PASTAS_MS + uma última chamada ao
+// Drive de até 10s); a folga até 300 é do after() do outbox, que processa as
+// pastas que falharam ou não couberam no orçamento. Mesmo teto do webhook do WhatsApp.
+export const maxDuration = 300;
+
+// Contado do início da requisição: passado isso, as pastas restantes vão
+// para o outbox em vez de serem criadas na hora.
+const ORCAMENTO_PASTAS_MS = 40_000;
 
 // Formato esperado de "Data de Nascimento" na planilha do Forms
 // (brasileiro, DD/MM/AAAA). Paciente.dataNascimento é String? — não há
@@ -22,6 +32,7 @@ const DATA_NASCIMENTO_BR_REGEX = /^\d{2}\/\d{2}\/\d{4}$/;
 // cliente é a lista de CPFs usada como seletor; todos os campos cadastrais
 // vêm da planilha lida no servidor, nunca do body.
 export async function POST(req: NextRequest) {
+  const inicioMs = Date.now();
   const usuario = await getUsuarioLogado();
   if (!usuario) {
     return NextResponse.json({ erro: "não autenticado" }, { status: 401 });
@@ -47,6 +58,7 @@ export async function POST(req: NextRequest) {
     let pulados = 0;
     let erros = 0;
     const avisosFormatoData: string[] = [];
+    const pacientesCriados: { id: string; nome: string }[] = [];
 
     for (const registro of novos) {
       try {
@@ -61,7 +73,7 @@ export async function POST(req: NextRequest) {
           avisosFormatoData.push(`${registro.nome} (CPF ${soDigitos(registro.cpf || "") || "sem CPF"}): "${dataNascimento}"`);
         }
 
-        await prisma.paciente.create({
+        const paciente = await prisma.paciente.create({
           data: {
             clinicaId: usuario.clinicaId,
             nome: registro.nome,
@@ -90,6 +102,7 @@ export async function POST(req: NextRequest) {
           },
         });
         criados++;
+        pacientesCriados.push({ id: paciente.id, nome: paciente.nome });
       } catch (err) {
         // P2002 = violação de constraint única (corrida entre o dedupe e a
         // criação, ex.: duas importações/cadastros concorrentes com o mesmo
@@ -114,7 +127,31 @@ export async function POST(req: NextRequest) {
           : "")
     );
 
-    return NextResponse.json({ criados, pulados, erros, avisosFormatoData });
+    // Só depois de todos os pacientes gravados (e do log): falha ou lentidão
+    // do Drive nunca impede nem desfaz a importação.
+    const pastas = await criarPastasPacientesImportados(
+      usuario.clinicaId,
+      pacientesCriados,
+      inicioMs + ORCAMENTO_PASTAS_MS
+    );
+    if (pastas.detalhesErro.length > 0) {
+      await registrarLog(
+        usuario.clinicaId,
+        usuario.id,
+        "IMPORTACAO_PASTA_DRIVE_FALHA",
+        `Paciente importado, mas a pasta do Drive não foi criada na importação — ${pastas.detalhesErro.join("; ")}`
+      );
+    }
+
+    return NextResponse.json({
+      criados,
+      pulados,
+      erros,
+      avisosFormatoData,
+      pastasNaoCriadas: pastas.naoCriadas,
+      pastasSemNovaTentativa: pastas.semNovaTentativa,
+      pastasNaFila: pastas.naFila,
+    });
   } catch (err) {
     if (err instanceof ErroImportacao) {
       return NextResponse.json({ erro: err.message }, { status: 400 });

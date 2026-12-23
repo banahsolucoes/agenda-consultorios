@@ -108,7 +108,9 @@ export function googlePrecisaReconectar(
 // marcarFalhaTokenSeRevogado como sempre, mas relança o erro original em vez
 // de engolir — só assim o chamador consegue o código HTTP/mensagem reais do
 // Google (ver extrairErroGoogle) em vez de um "falhou" genérico.
-type OpcoesChamadaGoogle = { propagarErro?: boolean };
+// `timeoutMs` (só criarPastaPacienteDrive): aborta a chamada após esse tempo —
+// usado pela importação, que chama o Drive dentro da requisição.
+type OpcoesChamadaGoogle = { propagarErro?: boolean; timeoutMs?: number };
 
 // Extrai código HTTP + mensagem de um erro de chamada à API do Google, nos
 // dois formatos que a lib emite: erro de token (err.response.data.error é
@@ -314,14 +316,17 @@ export async function criarPastaPacienteDrive(
   opcoes: OpcoesChamadaGoogle = {}
 ): Promise<{ pastaDriveId: string | null; pastaDriveUrl: string | null }> {
   try {
-    const { data } = await drive.files.create({
-      requestBody: {
-        name: nomePaciente,
-        mimeType: "application/vnd.google-apps.folder",
-        parents: [pastaRaizDriveId],
+    const { data } = await drive.files.create(
+      {
+        requestBody: {
+          name: nomePaciente,
+          mimeType: "application/vnd.google-apps.folder",
+          parents: [pastaRaizDriveId],
+        },
+        fields: "id, webViewLink",
       },
-      fields: "id, webViewLink",
-    });
+      opcoes.timeoutMs ? { timeout: opcoes.timeoutMs } : {}
+    );
 
     return { pastaDriveId: data.id ?? null, pastaDriveUrl: data.webViewLink ?? null };
   } catch (err) {

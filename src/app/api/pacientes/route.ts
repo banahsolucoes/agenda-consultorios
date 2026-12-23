@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getUsuarioLogado } from "@/lib/auth";
 import { registrarLog } from "@/lib/auditoria";
 import { pareceUrl } from "@/lib/validacao";
-import { enfileirar } from "@/lib/sincronizacao";
+import { enfileirarPastaDrive } from "@/lib/sincronizacao";
 import { soDigitos } from "@/lib/importacao";
 import { telefoneParaGravar } from "@/lib/whatsapp/telefone";
 
@@ -131,12 +131,12 @@ export async function POST(req: NextRequest) {
   // veio uma URL manual no cadastro, o Google está conectado e a clínica já
   // configurou a pasta-mãe (o worker relê pastaRaizDriveId na hora de
   // processar, mas checar aqui evita enfileirar um item fadado a FALHA
-  // quando a clínica nunca configurou a pasta-mãe). enfileirar() nunca
+  // quando a clínica nunca configurou a pasta-mãe). enfileirarPastaDrive() nunca
   // lança — o cadastro do paciente, já concluído acima, nunca é afetado.
   if (!paciente.pastaDriveUrl) {
     const clinica = await prisma.clinica.findUnique({ where: { id: usuario.clinicaId } });
     if (clinica?.googleConectado && clinica.pastaRaizDriveId) {
-      await enfileirar(usuario.clinicaId, "DRIVE_CRIAR_PASTA", { pacienteId: paciente.id });
+      await enfileirarPastaDrive(usuario.clinicaId, paciente.id);
     }
   }
 

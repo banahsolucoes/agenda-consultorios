@@ -597,6 +597,9 @@ export default function PainelPage() {
     criados: number;
     pulados: number;
     erros: number;
+    pastasNaoCriadas?: string[];
+    pastasSemNovaTentativa?: string[];
+    pastasNaFila?: number;
   } | null>(null);
 
   // Busca a lista de pacientes da clínica logada, filtrada pela aba ativa
@@ -3082,6 +3085,32 @@ export default function PainelPage() {
                   {resultadoImportacao.criados} paciente(s) criado(s), {resultadoImportacao.pulados} pulado(s)
                   {resultadoImportacao.erros > 0 ? `, ${resultadoImportacao.erros} com erro` : ""}.
                 </p>
+                {(resultadoImportacao.pastasNaoCriadas?.length ?? 0) > 0 && (
+                  <ul className="mb-4 max-h-48 space-y-1 overflow-y-auto rounded-lg bg-red/10 px-3 py-2 text-sm text-red">
+                    {resultadoImportacao.pastasNaoCriadas?.map((nome, i) => (
+                      <li key={i}>
+                        Paciente importado. A pasta do Drive ainda não foi criada: {nome}. O sistema vai tentar de novo
+                        sozinho, não crie a pasta na mão.
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {(resultadoImportacao.pastasSemNovaTentativa?.length ?? 0) > 0 && (
+                  <ul className="mb-4 max-h-48 space-y-1 overflow-y-auto rounded-lg bg-red/10 px-3 py-2 text-sm text-red">
+                    {resultadoImportacao.pastasSemNovaTentativa?.map((nome, i) => (
+                      <li key={i}>
+                        Paciente importado, mas a pasta do Drive não foi criada: {nome}. O sistema não vai tentar de
+                        novo: crie a pasta e cole o link no cadastro.
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {(resultadoImportacao.pastasNaFila ?? 0) > 0 && (
+                  <p className="mb-4 text-sm text-muted">
+                    {resultadoImportacao.pastasNaFila} pasta(s) do Drive ainda serão criadas automaticamente nos
+                    próximos minutos.
+                  </p>
+                )}
                 <div className="flex justify-end">
                   <button
                     type="button"

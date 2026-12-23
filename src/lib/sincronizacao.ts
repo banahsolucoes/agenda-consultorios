@@ -68,6 +68,38 @@ export async function enfileirar(
   dispararProcessamentoImediato();
 }
 
+// Enfileira DRIVE_CRIAR_PASTA sem duplicar: se o paciente já tem um pedido
+// aberto (PENDENTE/PROCESSANDO), não cria outro. O lock na linha do paciente
+// serializa chamadas concorrentes (não há índice único na fila, o paciente
+// está dentro do payload). Nunca lança. Devolve true quando há pedido na fila
+// (novo ou já existente) — a tela só promete nova tentativa nesse caso.
+export async function enfileirarPastaDrive(clinicaId: string, pacienteId: string): Promise<boolean> {
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Paciente" WHERE id = ${pacienteId} AND "clinicaId" = ${clinicaId} FOR UPDATE`;
+      const aberto = await tx.sincronizacaoPendente.findFirst({
+        where: {
+          clinicaId,
+          tipo: "DRIVE_CRIAR_PASTA",
+          status: { in: ["PENDENTE", "PROCESSANDO"] },
+          payload: { path: ["pacienteId"], equals: pacienteId },
+        },
+        select: { id: true },
+      });
+      if (aberto) return;
+      await tx.sincronizacaoPendente.create({
+        data: { clinicaId, tipo: "DRIVE_CRIAR_PASTA", payload: { pacienteId } },
+      });
+    });
+  } catch (err) {
+    console.error(`[sincronizacao] Falha ao enfileirar DRIVE_CRIAR_PASTA (clínica ${clinicaId}):`, err);
+    return false;
+  }
+
+  dispararProcessamentoImediato();
+  return true;
+}
+
 // Reduz a latência entre "usuário mudou o horário" e "Google atualizado":
 // sem isso, a mudança só chega ao Google quando o cron externo rodar (até
 // 10min de atraso — ver .github/workflows/sincronizacao.yml). Dispara um
@@ -435,7 +467,12 @@ async function processarDriveCriarPasta(item: LinhaFila): Promise<void> {
   });
   if (!pasta.pastaDriveUrl) throw new Error("Google não retornou a pasta criada no Drive");
 
-  await prisma.paciente.update({ where: { id: paciente.id }, data: { pastaDriveUrl: pasta.pastaDriveUrl } });
+  // pastaDriveUrl: null no where — não sobrescreve um link colado por alguém
+  // enquanto a chamada ao Drive estava em andamento.
+  await prisma.paciente.updateMany({
+    where: { id: paciente.id, pastaDriveUrl: null },
+    data: { pastaDriveUrl: pasta.pastaDriveUrl },
+  });
 }
 
 // GMAIL_ENVIAR permanece no enum sem handler aqui — mesma situação de
