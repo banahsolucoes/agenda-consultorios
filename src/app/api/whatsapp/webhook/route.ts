@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { NextRequest, NextResponse, after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { responderMensagemWhatsapp } from "@/lib/ia/responderWhatsapp";
+import { ehAlunoDoCurso } from "@/lib/curso/envio";
 import { consultarHumanoRecente, responderMensagemLead } from "@/lib/ia/responderLead";
 import { responderMensagemPaciente } from "@/lib/ia/responderPaciente";
 import { processarComandoEquipe } from "@/lib/ia/comandoEquipe";
@@ -410,6 +411,14 @@ async function processarMensagensLead(
       );
       return;
     }
+  }
+
+  // Aluno pago do curso Voz Exponencial (§18): responde às mensagens do curso
+  // pelo mesmo número. Não é lead: só grava, sem IA (a equipe responde pelo
+  // inbox). Paciente ativo já foi tratado acima.
+  if (await ehAlunoDoCurso(telefone)) {
+    console.log("[curso] mensagem de aluno do curso gravada, sem IA de lead", { conversaId: conversa.id });
+    return;
   }
 
   // Checagem antecipada (flag e estado) para não agendar à toa. A regra

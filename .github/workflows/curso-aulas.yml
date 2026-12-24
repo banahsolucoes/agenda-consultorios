@@ -1,0 +1,27 @@
+name: Curso Voz Exponencial (aviso semanal das aulas)
+
+# Todo dia às 12:00 UTC (9h em São Paulo). Ver ARCHITECTURE.md §18.
+on:
+  schedule:
+    - cron: "0 12 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: curso-aulas
+  cancel-in-progress: false
+
+jobs:
+  processar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Chamar /api/cron/curso-aulas
+        run: |
+          status=$(curl -s -m 150 -o /tmp/resposta.json -w "%{http_code}" \
+            -H "x-cron-secret: ${{ secrets.CRON_SECRET }}" \
+            https://banahdigital.vercel.app/api/cron/curso-aulas)
+          echo "HTTP $status"
+          cat /tmp/resposta.json
+          if [ "$status" != "200" ]; then
+            echo "Falha: resposta HTTP $status"
+            exit 1
+          fi

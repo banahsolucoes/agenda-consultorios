@@ -97,7 +97,11 @@ export async function enviarTemplateCorpo(
         name: nomeTemplate,
         language: { code: "pt_BR" },
         components: [
-          { type: "body", parameters: parametrosCorpo.map((text) => ({ type: "text", text })) },
+          // Modelo sem variáveis no corpo (ex.: boas-vindas do curso, §18):
+          // sem componente body, que a Meta recusaria com a lista vazia.
+          ...(parametrosCorpo.length > 0
+            ? [{ type: "body", parameters: parametrosCorpo.map((text) => ({ type: "text", text })) }]
+            : []),
           ...payloadsBotoes.map((payload, i) => ({
             type: "button",
             sub_type: "quick_reply",
