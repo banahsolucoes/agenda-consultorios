@@ -3,6 +3,7 @@ import { ESTADO_REAGENDAMENTO, TIPOS_MENSAGEM_CONFIRMACAO_DIA } from "@/lib/what
 import { TIPO_MENSAGEM_LEMBRETE_30MIN } from "@/lib/whatsapp/lembrete30min";
 import { TIPO_MENSAGEM_AVISO_ATRASO, TIPO_MENSAGEM_AVISO_SALA } from "@/lib/whatsapp/comandoEquipe";
 import { TIPO_MENSAGEM_SESSAO_COMECANDO } from "@/lib/whatsapp/sessaoComecando";
+import type { AlunoDoCurso } from "@/lib/whatsapp/alunosCurso";
 import { TIPO_MENSAGEM_AVISO_GRAVACAO } from "@/lib/whatsapp/avisoGravacao";
 
 // Regras puras da IA do modo LEAD (ARCHITECTURE.md §10.14): validação da
@@ -40,8 +41,8 @@ export function esperaRespostaMs(env: Record<string, string | undefined>): numbe
 // Entradas gravadas que nunca disparam resposta da IA nem entram no histórico
 // enviado a ela: mensagem apagada pela pessoa ("revoke") e o registro antigo
 // de edição ("edit", gravado até 2026-12-21; hoje a edição só atualiza o texto
-// da mensagem original, §10.33).
-export const TIPOS_ENTRADA_SEM_RESPOSTA = new Set<string>(["edit", "revoke"]);
+// da mensagem original, §10.33) e reação com emoji ("reaction", §10.36).
+export const TIPOS_ENTRADA_SEM_RESPOSTA = new Set<string>(["edit", "revoke", "reaction"]);
 export function entradaDisparaResposta(m: { direcao: string; tipo?: string | null }): boolean {
   return m.direcao === "entrada" && !TIPOS_ENTRADA_SEM_RESPOSTA.has(m.tipo ?? "");
 }
@@ -62,7 +63,13 @@ export interface MensagemLead {
   botoes: string[];
 }
 
+// Assunto da resposta (§10.36). Fora de AVALIACAO, a plataforma tira o que é do
+// roteiro da avaliação (protegerAssunto, cursoMentoriaRegras.ts).
+export const ASSUNTOS_LEAD = ["AVALIACAO", "CURSO", "MENTORIA", "ALUNO", "REEMBOLSO"] as const;
+export type AssuntoLead = (typeof ASSUNTOS_LEAD)[number];
+
 export interface SaidaLead {
+  assunto?: AssuntoLead; // ausente = AVALIACAO
   mensagens: MensagemLead[];
   // Quantas mensagens saem antes do PDF do mídia kit (0..mensagens.length);
   // null = sem mídia kit nesta resposta.
@@ -79,6 +86,12 @@ export interface SaidaLead {
 export const SAIDA_LEAD_SCHEMA = {
   type: "object",
   properties: {
+    assunto: {
+      type: "string",
+      enum: ASSUNTOS_LEAD,
+      description:
+        "Assunto desta resposta: AVALIACAO (atendimento individual, sessões ou queixa de voz; também quando ainda não dá para saber), CURSO (quer saber do curso Voz Exponencial), MENTORIA (FonoElite), ALUNO (já comprou o curso), REEMBOLSO (pede reembolso ou cancelamento do curso; reembolso do plano de saúde é AVALIACAO).",
+    },
     mensagens: {
       type: "array",
       description: "De 0 a 6 mensagens, enviadas nesta ordem, cada uma num balão: uma ideia por mensagem. Cada uma curta (até 3 ou 4 linhas), exceto os textos fixos. A mensagem com botões é sempre a última.",
@@ -119,7 +132,7 @@ export const SAIDA_LEAD_SCHEMA = {
         "true quando a primeira mensagem acolhe luto (morte de alguém, mesmo que antiga), doença ou outra situação triste que a pessoa contou. Nesse caso, nenhum emoji alegre na resposta.",
     },
   },
-  required: ["mensagens", "passarParaHumano", "encerrar", "acolhimentoTriste"],
+  required: ["assunto", "mensagens", "passarParaHumano", "encerrar", "acolhimentoTriste"],
   additionalProperties: false,
 } as const;
 
@@ -198,6 +211,7 @@ export function normalizarSaidaLead(bruto: unknown): SaidaLead | null {
 
   const limitado = limitarMensagensLead(mensagens, posicaoMidiaKit);
   return {
+    assunto: ASSUNTOS_LEAD.find((a) => a === obj.assunto) ?? "AVALIACAO",
     mensagens: limitado.mensagens,
     posicaoMidiaKit: limitado.posicaoMidiaKit,
     passarParaHumano,
@@ -240,7 +254,7 @@ export const LEGENDA_MIDIA_KIT = "Esse é o material de apresentação da Dra. P
 const MIN_CARACTERES_FRASE_REPETIDA = 40;
 
 // Chave de comparação: sem acento, sem emoji/pontuação, minúsculas, espaços únicos.
-function chaveFrase(frase: string): string {
+export function chaveFrase(frase: string): string {
   return semAcento(frase)
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
@@ -251,7 +265,7 @@ function chaveFrase(frase: string): string {
 const FIM_DE_FRASE =
   /(?<!\b(?:Dra?|Sra?|Prof)\.)(?<=[.!?…](?:\s*\p{Extended_Pictographic}\uFE0F?)*)\s+(?=[^\s\p{Extended_Pictographic}])/u;
 
-function frasesDaLinha(linha: string): string[] {
+export function frasesDaLinha(linha: string): string[] {
   return linha.split(FIM_DE_FRASE);
 }
 
@@ -749,7 +763,7 @@ export function montarHistorico(
   max = HISTORICO_MAX_MENSAGENS
 ): TurnoHistorico[] {
   const turnos: TurnoHistorico[] = [];
-  // Edição antiga e mensagem apagada não entram (TIPOS_ENTRADA_SEM_RESPOSTA).
+  // Edição antiga, mensagem apagada e reação não entram (TIPOS_ENTRADA_SEM_RESPOSTA).
   for (const m of mensagens.filter((m) => m.direcao !== "entrada" || entradaDisparaResposta(m)).slice(-max)) {
     const texto = m.texto.trim() || (m.direcao === "entrada" ? `[mensagem do tipo ${m.tipo ?? "desconhecido"}, sem texto]` : "");
     if (!texto) continue;
@@ -797,10 +811,19 @@ export interface ContextoLead {
   modeloPlanilha?: "v1" | "v2" | null;
   // A última resposta da IA foi interrompida antes do fim (respostaAnteriorInterrompida).
   respostaAnteriorInterrompida?: boolean;
+  // Compra do curso Voz Exponencial pelo telefone (§10.36).
+  alunoDoCurso?: AlunoDoCurso;
+}
+
+function linhaAlunoDoCurso(aluno: AlunoDoCurso): string {
+  if (aluno.situacao !== "sim") return `- alunoDoCurso: ${aluno.situacao === "nao" ? "não" : "não sei"}`;
+  const dados = [aluno.nome && `nome na compra: ${aluno.nome}`, aluno.pedido && `pedido: ${aluno.pedido}`].filter(Boolean);
+  return `- alunoDoCurso: sim${dados.length ? ` (${dados.join("; ")})` : ""}`;
 }
 
 // Bloco de contexto anexado ao system prompt a cada chamada.
 export function montarContexto(ctx: ContextoLead): string {
+  const ehAluno = ctx.alunoDoCurso?.situacao === "sim";
   const fuso = "America/Sao_Paulo";
   const data = new Intl.DateTimeFormat("pt-BR", {
     timeZone: fuso,
@@ -824,7 +847,11 @@ export function montarContexto(ctx: ContextoLead): string {
           `- Modelo da planilha: ${ctx.modeloPlanilha === "v2" ? "v2 (sem botões; já perguntou as queixas ou objetivos com a voz)" : "v1 (com os botões QUERO SABER MAIS e AGORA NÃO)"}`,
         ]
       : []),
-    ...(ctx.respostaAnteriorInterrompida
+    ...(ctx.alunoDoCurso ? [linhaAlunoDoCurso(ctx.alunoDoCurso)] : []),
+    ...(ctx.respostaAnteriorInterrompida && ehAluno
+      ? ["- Sua resposta anterior ficou pela metade: a pessoa escreveu de novo antes de você terminar. Considere todas as mensagens dela, sem repetir frase sua."]
+      : []),
+    ...(ctx.respostaAnteriorInterrompida && !ehAluno
       ? [
           "- Sua resposta anterior ficou pela metade: a pessoa escreveu de novo antes de você terminar. Considere todas as mensagens dela desde o começo da conversa, inclusive as que você já comentou: cite todas as queixas que ela contou (as antigas e a nova), sem repetir frase sua, e continue o roteiro de onde parou, até a próxima pergunta.",
         ]
@@ -832,8 +859,9 @@ export function montarContexto(ctx: ContextoLead): string {
     "",
     "## Formato da resposta",
     "Responda só no formato estruturado pedido:",
+    "- `assunto`: AVALIACAO, CURSO, MENTORIA, ALUNO ou REEMBOLSO, conforme o que a pessoa quer agora (na dúvida, AVALIACAO).",
     "- `mensagens`: até 6, enviadas nesta ordem, cada uma num balão separado (uma ideia por mensagem). Cada uma tem `texto` e `botoes` (até 3 botões de no máximo 20 caracteres; lista vazia se não houver). A mensagem com botões é sempre a última.",
-    `- Ação ENVIAR_MIDIA_KIT: marque \`enviarMidiaKitDepois: true\` na mensagem que deve vir logo antes do PDF. O PDF é enviado logo depois dela, com a legenda "${LEGENDA_MIDIA_KIT}" (não escreva essa frase), e antes da mensagem seguinte. Marque no máximo uma mensagem, e só se o material ainda não foi enviado nesta conversa.`,
+    ...(ehAluno ? [] : [`- Ação ENVIAR_MIDIA_KIT: marque \`enviarMidiaKitDepois: true\` na mensagem que deve vir logo antes do PDF. O PDF é enviado logo depois dela, com a legenda "${LEGENDA_MIDIA_KIT}" (não escreva essa frase), e antes da mensagem seguinte. Marque no máximo uma mensagem, e só se o material ainda não foi enviado nesta conversa.`]),
     "- `passarParaHumano`: { resumo } ou null (ação PASSAR_PARA_HUMANO).",
     "- `encerrar`: true para a ação ENCERRAR.",
     "- `acolhimentoTriste`: true quando a primeira mensagem acolhe luto, doença ou outra situação triste (então nenhum emoji alegre na resposta; 🙏 pode), senão false.",

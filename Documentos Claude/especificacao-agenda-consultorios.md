@@ -641,6 +641,22 @@ Quando a gravação (ou a transcrição) da sessão do Meet é movida para a pas
 
 Detalhe técnico em `ARCHITECTURE.md` §10.26.
 
+### 11.18 Curso Voz Exponencial, Mentoria FonoElite e alunos do curso, na IA do lead (2026-12-30)
+
+A IA do WhatsApp do consultório identifica primeiro o assunto: avaliação individual, curso Voz Exponencial ou mentoria FonoElite. O roteiro da avaliação não mudou para quem quer avaliação.
+
+- **Reação com emoji** (❤️, 👍) fica gravada e a IA não responde. Exceção: a reação ao pedido de confirmação do dia continua avisando a equipe.
+- **Quem já comprou o curso**: a IA procura o telefone na planilha "Vendas Curso Voz Exponencial" (só leitura). Se achar, ajuda com o acesso e não oferece avaliação. Só conta a venda com status "Paga" (ou "Aprovada") e com a coluna Estornado zerada; "Cartão recusado", "Abandonou o checkout", "Pendente" e status vazio não contam. Quem teve o cartão recusado e depois pagou é aluno. Quem só pediu o reembolso ("Reembolso solicitado") ainda é tratado como aluno. A coluna "WhatsApp" da planilha é controle de envio e não é usada como telefone. Se a planilha falhar, a IA responde normalmente, sem saber se é aluno.
+- **Reembolso ou cancelamento do curso**: a IA acolhe, não insiste e passa na hora para a equipe, com o resumo começando em "REEMBOLSO CURSO".
+- **Quem pergunta do curso**: a IA explica e manda o link da página. O valor (R$ 197 à vista ou 12x de R$ 18,78) só é informado até 31/12/2026; depois, a IA diz que o valor atual está na página.
+- **Curso e saúde** (cirurgia, traqueostomia, nódulo, dor, perda de voz): a IA acolhe, não vende e passa para a equipe.
+- **Mentoria**: só para fonoaudiólogas; a IA não informa valor, faz as perguntas iniciais e passa para a equipe com "MENTORIA" no resumo.
+- **Garantia do sistema**: nesses assuntos, o sistema retira da resposta o mídia kit, o convite para a avaliação e os textos prontos dela, mesmo que a IA os mande. O valor da avaliação só sai se a pessoa perguntar.
+- **Onde editar**: `src/lib/whatsapp/prompts/curso-mentoria.md`.
+- **Variável nova**: `PLANILHA_VENDAS_CURSO_ID` (ID da planilha, compartilhada como Leitor com a conta de serviço dos leads).
+
+Detalhe técnico em `ARCHITECTURE.md` §10.36.
+
 ## 12. Módulo Mentoria
 
 ### 12.1 Visão geral

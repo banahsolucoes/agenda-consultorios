@@ -55,8 +55,8 @@ export function descreverErroGoogle(erro: unknown): string {
   return `code=${String(codigo)} message=${mensagem}`;
 }
 
-function clienteSheets(cred: CredencialContaServico): sheets_v4.Sheets {
-  const auth = new google.auth.JWT({ email: cred.email, key: cred.chavePrivada, scopes: [ESCOPO_PLANILHA_LEADS] });
+export function clienteSheets(cred: CredencialContaServico, escopo = ESCOPO_PLANILHA_LEADS): sheets_v4.Sheets {
+  const auth = new google.auth.JWT({ email: cred.email, key: cred.chavePrivada, scopes: [escopo] });
   return google.sheets({ version: "v4", auth });
 }
 

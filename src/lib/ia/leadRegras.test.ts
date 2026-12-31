@@ -50,6 +50,7 @@ describe("normalizarSaidaLead", () => {
     );
     expect(saida).toEqual({
       ...base,
+      assunto: "AVALIACAO", // ausente na saída = avaliação (§10.36)
       posicaoMidiaKit: null,
       mensagens: [{ texto: "Oi!", botoes: ["QUERO", "AGORA NÃO"] }],
       acolhimentoTriste: false,
@@ -653,11 +654,12 @@ describe("espera antes de responder (§10.33)", () => {
 });
 
 describe("histórico: edição antiga e mensagem apagada não entram", () => {
-  it("entrada tipo edit/revoke fica de fora (sem marcador '[mensagem do tipo edit]')", () => {
+  it("entrada tipo edit/revoke/reaction fica de fora (sem marcador '[mensagem do tipo edit]')", () => {
     const turnos = montarHistorico([
       { direcao: "entrada", texto: "Tenho refluxo", tipo: "text" },
       { direcao: "entrada", texto: "", tipo: "edit" },
       { direcao: "entrada", texto: "", tipo: "revoke" },
+      { direcao: "entrada", texto: "", tipo: "reaction" },
       { direcao: "entrada", texto: "", tipo: "audio" },
     ]);
     expect(turnos).toEqual([{ role: "user", content: "Tenho refluxo\n[mensagem do tipo audio, sem texto]" }]);

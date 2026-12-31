@@ -336,7 +336,7 @@ Migration `20260724110000_add_whatsapp_conversas_mensagens` aplicada manualmente
 
 ### 10.4 Variáveis de ambiente
 
-`WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_LEAD_TESTE_NUMEROS` (2026-11-06, §10.13), `WHATSAPP_IA_LEAD_ATIVA` e `APP_URL` (2026-11-06, §10.14), `WHATSAPP_LEAD_CANAL_SOMENTE_TESTE` (2026-11-24, §10.15), `WHATSAPP_LEMBRETE_30MIN_ATIVO` e `WHATSAPP_LEMBRETE_30MIN_SOMENTE_TESTE` (2026-11-26, §10.16), `WHATSAPP_LEMBRETE_30MIN_MODELO_LINK` (2026-12-02, §10.16), `WHATSAPP_LEADS_PLANILHA_ATIVO`, `WHATSAPP_LEADS_PLANILHA_SOMENTE_TESTE` e `GOOGLE_SERVICE_ACCOUNT_JSON` (2026-11-26, §10.17), `WHATSAPP_CONFIRMACAO_DIA_ATIVA` (2026-11-27, §10.18), `WHATSAPP_LEMBRETE_48H_ATIVO` (2026-11-27, §10.5), `WHATSAPP_LINK_MEET_AUTO_ATIVO` (2026-11-30, §10.18) `WHATSAPP_IA_ESPERA_SEGUNDOS` (2026-12-21, §10.33) e `WHATSAPP_IA_DIGITANDO_SEGUNDOS` (2026-12-21, §10.34) — chaves em `.env.example` (sem valores), `.env` real segue fora do controle de versão. Configuradas também em produção via `vercel env add ... production` (não sincronizadas automaticamente do `.env` — mesmo padrão do `CRON_SECRET`).
+`WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_LEAD_TESTE_NUMEROS` (2026-11-06, §10.13), `WHATSAPP_IA_LEAD_ATIVA` e `APP_URL` (2026-11-06, §10.14), `WHATSAPP_LEAD_CANAL_SOMENTE_TESTE` (2026-11-24, §10.15), `WHATSAPP_LEMBRETE_30MIN_ATIVO` e `WHATSAPP_LEMBRETE_30MIN_SOMENTE_TESTE` (2026-11-26, §10.16), `WHATSAPP_LEMBRETE_30MIN_MODELO_LINK` (2026-12-02, §10.16), `WHATSAPP_LEADS_PLANILHA_ATIVO`, `WHATSAPP_LEADS_PLANILHA_SOMENTE_TESTE` e `GOOGLE_SERVICE_ACCOUNT_JSON` (2026-11-26, §10.17), `WHATSAPP_CONFIRMACAO_DIA_ATIVA` (2026-11-27, §10.18), `WHATSAPP_LEMBRETE_48H_ATIVO` (2026-11-27, §10.5), `WHATSAPP_LINK_MEET_AUTO_ATIVO` (2026-11-30, §10.18) `WHATSAPP_IA_ESPERA_SEGUNDOS` (2026-12-21, §10.33), `WHATSAPP_IA_DIGITANDO_SEGUNDOS` (2026-12-21, §10.34) e `PLANILHA_VENDAS_CURSO_ID` (2026-12-30, §10.36) — chaves em `.env.example` (sem valores), `.env` real segue fora do controle de versão. Configuradas também em produção via `vercel env add ... production` (não sincronizadas automaticamente do `.env` — mesmo padrão do `CRON_SECRET`).
 
 ### 10.5 Envio de saída — lembrete de confirmação (2026-07-24)
 
@@ -1059,7 +1059,7 @@ Envs: `WHATSAPP_AVISO_ATRASO_MODELO_ATIVO`, `WHATSAPP_NUMERO_JUBA` (novas; ausen
 **Idempotência no webhook** (`route.ts`, `gravarMensagensEntrada`):
 - Mesmo wamid: já gravado → ignorado (log `mensagem repetida`). Duas chamadas simultâneas com o mesmo wamid: a segunda perde na chave única (`P2002`) e é ignorada, em vez de cair no `catch` geral.
 - Edição (`classificarEntradaWebhook`, `src/lib/whatsapp/edicaoMensagem.ts`): `type: "edit"` nunca vira mensagem nova nem dispara resposta; só atualiza o `texto` da entrada original (`edit.original_message_id`, conteúdo em `edit.message`: texto ou legenda de mídia). `type: "unsupported"` com `unsupported.type: "edit"` é ignorado. Se a IA ainda está na espera, ela já lê o texto editado.
-- Mensagem apagada (`revoke`) continua gravada, mas não dispara resposta. `TIPOS_ENTRADA_SEM_RESPOSTA` (`edit`, `revoke`; inclui os registros antigos de edição) ficam fora do histórico enviado à IA (`montarHistorico`) e da "última mensagem da pessoa".
+- Mensagem apagada (`revoke`) continua gravada, mas não dispara resposta. `TIPOS_ENTRADA_SEM_RESPOSTA` (`edit`, `revoke` e, desde 2026-12-30, `reaction`, §10.36; inclui os registros antigos de edição) ficam fora do histórico enviado à IA (`montarHistorico`) e da "última mensagem da pessoa".
 - O 200 à Meta sai antes da IA (que roda em `after()`); antes do 200 só há gravação no banco.
 
 **Fila por conversa** (`src/lib/ia/filaResposta.ts`, usada por `responderLead.ts` e `responderPaciente.ts`):
@@ -1834,3 +1834,47 @@ Mudanças no código:
 Os demais textos gravados no histórico (`lembrete_sessao_*_v2`, `link_sessao_dia_v2`, `primeiro_contato_lead_v2`, `aviso_gravacao_disponivel`, `aviso_atraso`) não mudaram. Testes: `comandoEquipe.test.ts` (whatsapp e ia), `sessaoComecando.test.ts`, `confirmacaoDia.test.ts`.
 
 **`confirmacao_sessao_dia_v2` (2026-12-21)**: texto final enviado para cadastro na Meta (Utilidade, pt_BR): "Oiê, {{1}}! Tudo bem? 🌸\n\nEstamos passando para confirmar a sua sessão com a Dra. Pâmela Rachid no dia *{{2}}*, às *{{3}}*. 🗓\n\nPodemos confirmar? ✅\n\n⚠️ *Importante:* se não houver confirmação até *{{4}}*, o horário será liberado para outro paciente.\n\n👇 Toque em uma das opções abaixo para responder." + 2 botões de resposta rápida, nesta ordem: "SIM, confirmo" (payload `CONFDIA:SIM:<id>`) e "NÃO, preciso remarcar" (`CONFDIA:NAO:<id>`). {{1}} primeiro nome, {{2}} "27/11 (sexta-feira)", {{3}} "14h30", {{4}} prazo de `calcularPrazoConfirmacao`. `WHATSAPP_CONFIRMACAO_DIA_V2_ATIVO` fica desligada até a aprovação.
+
+### 10.36 Curso Voz Exponencial, Mentoria FonoElite e reconhecimento de aluno — IA lead (2026-12-30)
+
+**Caso real (30/12)**: um comprador do curso recebeu o modelo `compra_confirmada_curso_voz` (enviado por um Apps Script, fora do sistema, então não está no nosso histórico), reagiu com ❤️, a IA o tratou como lead novo, levou-o para a avaliação e ele pediu reembolso.
+
+**Reação não dispara a IA**: `reaction` entrou em `TIPOS_ENTRADA_SEM_RESPOSTA`. Continua gravada, sem resposta e fora do histórico. Como `filaResposta.ts` usa a mesma lista, a reação não interrompe um envio em andamento (`chegouMensagemNova`) nem cala a resposta ao texto anterior (`ultimaEntradaQueDispara`). A lista é compartilhada com a IA do paciente: lá a reação também deixa de gerar resposta. **Exceção**: `planejarRespostaConfirmacaoDia` (§10.18) continua recebendo a reação (`novasConfirmacao` no webhook), para a equipe seguir avisada quando a paciente só reage ao pedido de confirmação.
+
+**Reconhecer aluno**:
+
+| Arquivo | Papel |
+|---|---|
+| `src/lib/whatsapp/alunosCurso.ts` | Puro: colunas pelo cabeçalho (`acharColunasVendas`), linhas → vendas (`lerVendas`), busca (`procurarAluno`) |
+| `src/lib/whatsapp/alunosCursoSheets.ts` | `consultarAlunoDoCurso(telefone)`: conta de serviço dos leads (§10.17), escopo `spreadsheets.readonly`, cache de 5 min por instância, limite de 3 s para tudo. Nunca lança |
+
+- Planilha em `PLANILHA_VENDAS_CURSO_ID`, compartilhada como Leitor com o `client_email` da conta de serviço. Usa a aba "Vendas" ou, sem ela, a primeira aba visível com coluna de telefone; o cabeçalho pode estar nas 5 primeiras linhas.
+- Cabeçalho real da aba "Vendas" (conferido pelo Israel em 30/12): Data | Pedido | Cliente | Telefone | E-mail | Produto | Pagamento | Parcelas | Total | Valor líquido | Estornado | Status | WhatsApp | Origem. A posição não importa.
+- Colunas (sem acento nem maiúsculas): telefone = contém telefone, celular, fone, phone ou tel; "WhatsApp" só serve de telefone se não houver nenhuma dessas (na planilha real ela é controle de envio: "Enviado 30/12 10:14"); nome = começa com nome, cliente, comprador(a) ou aluno(a); pedido = contém pedido, transação ou order; status = contém status ou situação; estornado = contém estornado(a), estorno ou reembolsado(a), com valor em reais; data = começa com data, criado em ou date. Colunas de controle de envio ("WhatsApp enviado", "Status WhatsApp") são ignoradas.
+- Telefones: `normalizarTelefoneE164`/`telefoneMetaE164` + `chaveTelefone` (com e sem o 9º dígito).
+- **Só venda paga conta** (`vendaPaga`): o status inteiro precisa ser paga, pago, aprovada(o), paid ou approved (aceita "venda", "compra" ou "pagamento" antes) ou "Reembolso solicitado". Qualquer outro não conta: vazio, "Pendente", "Abandonou o checkout", "Cartão recusado", "Não paga". Tentativas não pagas não atrapalham outra venda paga da mesma pessoa.
+- **Estornado maior que zero** (`temValor`; número ou texto como "R$ 197,00") → a venda não conta, mesmo com status "Paga" e mesmo em estorno parcial.
+- Pedido com uma linha desfeita (status reembolsado, cancelado ou estornado, ou valor em Estornado) não conta, mesmo com outra linha paga. Sem coluna de status, conta toda venda sem valor estornado. Várias vendas válidas → a mais recente.
+- Variável ausente, credencial inválida, erro, demora ou planilha sem coluna de telefone = `nao_sei`; a IA responde normalmente. Logs sem telefone, nome ou pedido.
+- Contexto: linha `alunoDoCurso: sim (nome na compra: …; pedido: …) | não | não sei`.
+
+**Instruções** (`src/lib/whatsapp/prompts/curso-mentoria.md`, já coberto pelo `outputFileTracingIncludes` `prompts/**/*.md`; conferido no `.nft.json` do build). `montarInstrucoesLead` (`src/lib/ia/cursoMentoriaRegras.ts`):
+- aluno = sim: abertura curta (no código) + seções "Quem você é", "Acolhimento" e "Estilo" do `lead-consultorio.md` + `curso-mentoria.md`. **Não renomear essas três seções** (há teste). O valor da avaliação não está nessas instruções: se o aluno pedir, a IA passa para humano. O contexto também não oferece a ação ENVIAR_MIDIA_KIT.
+- não / não sei: `lead-consultorio.md` inteiro + `curso-mentoria.md`. O topo do lead manda identificar o assunto primeiro e diz que, em curso ou mentoria, vale o `curso-mentoria.md`.
+- `promptCursoVigente`: as linhas entre `[ATE_31_12]` e `[/ATE_31_12]` só entram até 31/12/2026 23:59 de São Paulo (`FIM_VALOR_CURSO_SP`); as marcas nunca vão para a IA.
+
+**Proteção no código** (`protegerAssunto`, logo depois de `normalizarSaidaLead`):
+- `SAIDA_LEAD_SCHEMA` ganhou `assunto`: AVALIACAO | CURSO | MENTORIA | ALUNO | REEMBOLSO (ausente ou inválido = AVALIACAO). Com alunoDoCurso = sim, AVALIACAO é tratado como ALUNO.
+- AVALIACAO: a resposta não é alterada.
+- Demais: saem o PDF, o convite e os botões SIM / TIRAR DÚVIDAS, as linhas dos blocos de "Textos fixos" e as frases com valor da avaliação ou das sessões (lidos do próprio prompt). O valor só passa se a última fala da pessoa pergunta o preço da avaliação (`perguntouValorAvaliacao`); a promoção de Natal nunca passa. `ajustesBaloesLead` não repõe nada, porque o bloco da apresentação só age em resposta com PDF.
+- REEMBOLSO sem `passarParaHumano`: o código força a passagem; o resumo sempre começa com "REEMBOLSO CURSO".
+- Resposta que fica vazia: frase de retorno + passagem para humano.
+- Log `[lead ia] assunto` com assunto, alunoDoCurso, quantas partes foram retiradas e se o reembolso foi forçado.
+
+**Tempo**: até +3 s antes da IA (≈ 248 s no pior caso, ≈ 297 s no extremo das variáveis; `maxDuration = 300`).
+
+**Env nova**: `PLANILHA_VENDAS_CURSO_ID`. Sem migração.
+
+**Limitações**: (1) o cache de 5 min guarda a planilha inteira: quem compra logo depois de uma leitura pode aparecer como "não" por até 5 min (o prompt trata como aluno quem diz que comprou). (2) CTA "VOZ" é sinal de curso no `curso-mentoria.md`; lead da planilha do ManyChat com essa palavra pode ir para o curso.
+
+**Testes**: `alunosCurso.test.ts`, `cursoMentoriaRegras.test.ts`, `route.test.ts` (blocos "reação com emoji" e "curso e mentoria"). Com a IA de verdade: `AVALIAR_IA=1 npx vitest run src/lib/ia/cursoMentoria.eval.test.ts` (8 chamadas).
