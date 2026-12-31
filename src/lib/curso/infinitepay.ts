@@ -13,6 +13,21 @@ export interface CriarLinkParams {
   webhookUrl: string;
   redirectUrl: string | null;
   cliente: { nome: string; email: string; telefone: string };
+  // Chave de API (inchk_…, INFINITEPAY_API_KEY). Opcional: sem ela o link sai
+  // sem as opções abaixo e o padrão da InfinitePay vale.
+  apiKey?: string | null;
+}
+
+// Opções que só valem com chave de API: curso digital (sem endereço), link de
+// um pagamento só, válido por 3 dias, taxas do parcelamento repassadas ao
+// cliente em todas as parcelas.
+export function opcoesDoLink(agora: Date): Record<string, unknown> {
+  return {
+    require_delivery_address: false,
+    single_payment: true,
+    assured_installments: 0,
+    valid_until: new Date(agora.getTime() + 3 * 86_400_000).toISOString(),
+  };
 }
 
 // Cria o link de pagamento. Nunca lança.
@@ -27,11 +42,16 @@ export async function criarLinkInfinitePay(
     customer: { name: p.cliente.nome, email: p.cliente.email, phone_number: `+${p.cliente.telefone}` },
   };
   if (p.redirectUrl) corpo.redirect_url = p.redirectUrl;
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (p.apiKey) {
+    headers["X-Api-Key"] = p.apiKey;
+    corpo.options = opcoesDoLink(new Date());
+  }
 
   try {
     const resp = await fetch(`${BASE}/links`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify(corpo),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
@@ -68,11 +88,14 @@ export async function consultarPagamentoInfinitePay(p: {
   pedido: string;
   transacaoNsu: string;
   slug: string;
+  apiKey?: string | null;
 }): Promise<ResultadoConsulta> {
   try {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (p.apiKey) headers["X-Api-Key"] = p.apiKey;
     const resp = await fetch(`${BASE}/payment_check`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({ handle: p.handle, order_nsu: p.pedido, transaction_nsu: p.transacaoNsu, slug: p.slug }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });

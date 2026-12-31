@@ -30,6 +30,7 @@ export async function confirmarPagamento(p: {
     pedido: p.pedido,
     transacaoNsu: p.transacaoNsu,
     slug: p.slug,
+    apiKey: process.env.INFINITEPAY_API_KEY?.trim() || null,
   });
   if (!consulta.pago) return { situacao: "nao_pago", alunoId: aluno.id };
 

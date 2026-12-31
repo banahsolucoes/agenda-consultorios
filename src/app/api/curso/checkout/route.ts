@@ -57,6 +57,7 @@ export async function POST(req: NextRequest) {
     webhookUrl: `${urlBase(req)}/api/curso/infinitepay/webhook`,
     redirectUrl: config.urlObrigado,
     cliente: v.dados,
+    apiKey: process.env.INFINITEPAY_API_KEY?.trim() || null,
   });
   if (!link.ok) return responder({ ok: false, erro: "Não conseguimos abrir o pagamento. Tente de novo." }, 502);
 

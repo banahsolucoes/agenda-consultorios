@@ -5,6 +5,7 @@ import { gravarSaidaNaConversaDoPaciente } from "@/lib/whatsapp/historicoConsult
 import { PHONE_NUMBER_ID_CONSULTORIO } from "@/lib/whatsapp/lembrete30min";
 import { enviarAvisoEquipe } from "@/lib/whatsapp/avisoEquipe";
 import { registrarVendaNaPlanilha, textoEnviado } from "@/lib/curso/planilhaVendas";
+import { enviarCompraParaMeta } from "@/lib/curso/conversoesMeta";
 import { formatarTelefoneExibicao } from "@/lib/whatsapp/telefone";
 import {
   MODELO_AULA,
@@ -104,6 +105,13 @@ export async function aposPagamentoConfirmado(alunoId: string, env: Env = proces
     } catch (erro) {
       console.error("[curso] falha ao chamar o webhook da Kiwify", { pedido: aluno.pedido, erro: String(erro) });
     }
+  }
+
+  if (aluno.pagoEm) {
+    await enviarCompraParaMeta(
+      { pedido: aluno.pedido, email: aluno.email, telefone: aluno.telefone, nome: aluno.nome, valorCentavos: aluno.valorCentavos, pagoEm: aluno.pagoEm },
+      env
+    );
   }
 
   await enviarAvisoEquipe(textoAvisoVenda(aluno, kiwify), env).catch((erro) =>
