@@ -3,11 +3,12 @@ import { canalDeEnvioDaConversa, type CanalWhatsAppResolvido } from "@/lib/whats
 import { enviarTemplateCorpo } from "@/lib/whatsapp/enviarMensagem";
 import { gravarSaidaNaConversaDoPaciente } from "@/lib/whatsapp/historicoConsultorio";
 import { PHONE_NUMBER_ID_CONSULTORIO } from "@/lib/whatsapp/lembrete30min";
-import { enviarAvisoEquipe, variantesTelefone } from "@/lib/whatsapp/avisoEquipe";
+import { enviarAvisoEquipe } from "@/lib/whatsapp/avisoEquipe";
+import { registrarVendaNaPlanilha, textoEnviado } from "@/lib/curso/planilhaVendas";
 import { formatarTelefoneExibicao } from "@/lib/whatsapp/telefone";
 import {
   MODELO_AULA,
-  MODELO_BOAS_VINDAS,
+  MODELO_COMPRA,
   TOTAL_AULAS,
   configCurso,
   cursoAtivo,
@@ -109,37 +110,43 @@ export async function aposPagamentoConfirmado(alunoId: string, env: Env = proces
     console.error("[curso] falha no aviso de venda à equipe", String(erro))
   );
 
-  if (aluno.boasVindasEnviadaEm || !cursoAtivo(env)) return;
+  if (aluno.compraConfirmadaEm || !cursoAtivo(env)) {
+    await registrarVendaNaPlanilha(aluno, undefined, env);
+    return;
+  }
   const c = await canalDoCurso();
   if (!c) {
     await prisma.alunoCurso.update({ where: { id: aluno.id }, data: { ultimoErro: "canal do consultório não encontrado" } });
+    await registrarVendaNaPlanilha(aluno, "Erro: canal do WhatsApp não encontrado", env);
     return;
   }
-  await enviarBoasVindas(aluno, c);
+  await enviarCompraConfirmada(aluno, c, env);
 }
 
-// Modelo de boas-vindas (aula 1). Devolve se saiu.
-async function enviarBoasVindas(
-  aluno: { id: string; pedido: string; telefone: string },
-  c: CanalCurso
-): Promise<boolean> {
-  const r = await enviarTemplateCorpo(aluno.telefone, MODELO_BOAS_VINDAS, [], c.canal);
+type AlunoCompleto = NonNullable<Awaited<ReturnType<typeof prisma.alunoCurso.findUnique>>>;
+
+// Modelo compra_confirmada_curso_voz (o mesmo do Apps Script da Appmax) e a
+// coluna WhatsApp da planilha. Devolve se saiu.
+async function enviarCompraConfirmada(aluno: AlunoCompleto, c: CanalCurso, env: Env): Promise<boolean> {
+  const r = await enviarTemplateCorpo(aluno.telefone, MODELO_COMPRA, [primeiroNome(aluno.nome), aluno.pedido], c.canal);
   const agora = new Date();
   if (!r.sucesso) {
-    console.error("[curso] FALHA na boas-vindas", { pedido: aluno.pedido, erro: r.erro });
-    await prisma.alunoCurso.update({ where: { id: aluno.id }, data: { ultimoErro: `boas-vindas: ${r.erro}` } });
+    console.error("[curso] FALHA na mensagem de compra", { pedido: aluno.pedido, erro: r.erro });
+    await prisma.alunoCurso.update({ where: { id: aluno.id }, data: { ultimoErro: `compra: ${r.erro}` } });
+    await registrarVendaNaPlanilha(aluno, `Erro: ${String(r.erro ?? "falha no envio").slice(0, 120)}`, env);
     return false;
   }
   await prisma.alunoCurso.update({
     where: { id: aluno.id },
-    data: { boasVindasEnviadaEm: agora, ultimoAvisoEm: agora, ultimaAulaAvisada: 1, ultimoErro: null },
+    data: { compraConfirmadaEm: agora, ultimoAvisoEm: agora, ultimaAulaAvisada: 1, ultimoErro: null },
   });
+  await registrarVendaNaPlanilha(aluno, textoEnviado(agora), env);
   await gravarNoHistorico(
     c,
     aluno.telefone,
     r.waId,
-    `[modelo ${MODELO_BOAS_VINDAS}] Boas-vindas ao Voz Exponencial, acesso liberado.`,
-    "curso_boas_vindas",
+    `[modelo ${MODELO_COMPRA}] Compra confirmada do Voz Exponencial (pedido ${aluno.pedido}). O acesso chega no e-mail.`,
+    "curso_compra",
     r.wamid
   );
   return true;
@@ -149,14 +156,14 @@ export interface ResumoAulasCurso {
   ativo: boolean;
   candidatos: number;
   enviados: number;
-  boasVindasReenviadas: number;
+  comprasReenviadas: number;
   falhas: { pedido: string; aula: number; erro: string }[];
 }
 
 // Cron diário: aviso da próxima aula de cada aluno pago. Também tenta de novo
-// a boas-vindas que falhou. Nunca lança.
+// a mensagem de compra que falhou. Nunca lança.
 export async function processarAulasCurso(agora: Date = new Date(), env: Env = process.env): Promise<ResumoAulasCurso> {
-  const resumo: ResumoAulasCurso = { ativo: cursoAtivo(env), candidatos: 0, enviados: 0, boasVindasReenviadas: 0, falhas: [] };
+  const resumo: ResumoAulasCurso = { ativo: cursoAtivo(env), candidatos: 0, enviados: 0, comprasReenviadas: 0, falhas: [] };
   if (!resumo.ativo) return resumo;
 
   const alunos = await prisma.alunoCurso.findMany({
@@ -171,8 +178,8 @@ export async function processarAulasCurso(agora: Date = new Date(), env: Env = p
   const { linkAreaMembros } = configCurso(env);
 
   for (const aluno of alunos) {
-    if (!aluno.boasVindasEnviadaEm) {
-      if (await enviarBoasVindas(aluno, c)) resumo.boasVindasReenviadas++;
+    if (!aluno.compraConfirmadaEm) {
+      if (await enviarCompraConfirmada(aluno, c, env)) resumo.comprasReenviadas++;
       continue;
     }
     const aula = proximaAulaParaAvisar(aluno, agora);
@@ -208,13 +215,4 @@ export async function processarAulasCurso(agora: Date = new Date(), env: Env = p
     resumo.enviados++;
   }
   return resumo;
-}
-
-// Webhook do WhatsApp: telefone de aluno pago do curso não recebe IA de lead.
-export async function ehAlunoDoCurso(telefone: string): Promise<boolean> {
-  const aluno = await prisma.alunoCurso.findFirst({
-    where: { status: "PAGO", telefone: { in: variantesTelefone(telefone) } },
-    select: { id: true },
-  });
-  return aluno !== null;
 }

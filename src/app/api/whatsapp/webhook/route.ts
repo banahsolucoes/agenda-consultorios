@@ -2,7 +2,6 @@ import crypto from "node:crypto";
 import { NextRequest, NextResponse, after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { responderMensagemWhatsapp } from "@/lib/ia/responderWhatsapp";
-import { ehAlunoDoCurso } from "@/lib/curso/envio";
 import { consultarHumanoRecente, responderMensagemLead } from "@/lib/ia/responderLead";
 import { responderMensagemPaciente } from "@/lib/ia/responderPaciente";
 import { processarComandoEquipe } from "@/lib/ia/comandoEquipe";
@@ -39,10 +38,10 @@ const JANELA_24H_MS = 24 * 60 * 60 * 1000;
 
 // As IAs lead e paciente rodam em after(), na mesma função. Pior caso
 // estimado (ARCHITECTURE.md §10.34): espera de 25s + vez na fila (até 90s
-// esperando outra resposta da conversa) + IA até ~41s + até 7 envios do lead
+// esperando outra resposta da conversa) + planilha do curso até 3s + IA até ~41s + até 7 envios do lead
 // (6 balões + PDF), cada um com "digitando" (até 5s de timeout) + pausa (até
-// 6s) + envio e gravação (~1,5s) ≈ 87s → ≈ 245s. No extremo das variáveis
-// (espera 60s, digitando 8s) ≈ 294s. 300s é o máximo do Hobby com Fluid
+// 6s) + envio e gravação (~1,5s) ≈ 87s → ≈ 248s. No extremo das variáveis
+// (espera 60s, digitando 8s) ≈ 297s. 300s é o máximo do Hobby com Fluid
 // Compute (sem ele, o Hobby limita a 60s e o deploy recusa este valor).
 export const maxDuration = 300;
 
@@ -353,10 +352,12 @@ async function processarMensagensLead(
     modo: "LEAD",
     canalWhatsAppId: canal.tipo === "LEAD" ? canal.canalId : null,
   });
-  // Mensagem apagada (revoke) fica só gravada, sem resposta (§10.33).
+  // Mensagem apagada (revoke, §10.33) e reação (§10.36) ficam só gravadas, sem
+  // resposta. A confirmação do dia continua vendo a reação: ela avisa a equipe
+  // quando a paciente só reage ao pedido de confirmação.
   const novas = gravadas.filter((m) => entradaDisparaResposta({ direcao: "entrada", tipo: m.tipo }));
-  const ultima = novas[novas.length - 1];
-  if (!ultima) return;
+  const novasConfirmacao = gravadas.filter((m) => m.tipo === "reaction" || novas.includes(m));
+  if (novasConfirmacao.length === 0) return;
   console.log("[lead] mensagem recebida", { conversaId: conversa.id, novas: novas.length });
 
   // Nome do perfil do WhatsApp para o cartão do Funil (§16). Melhor esforço:
@@ -376,13 +377,16 @@ async function processarMensagensLead(
       clinicaId,
       conversa: { id: conversa.id, estado: conversa.estado, telefone },
       canal,
-      novas,
+      novas: novasConfirmacao,
     });
     if (tarefa) {
       after(tarefa);
       return;
     }
   }
+
+  const ultima = novas[novas.length - 1];
+  if (!ultima) return; // só reação: nenhuma IA
 
   // Modo PACIENTE (§10.22): paciente ativo no número do consultório, com a IA
   // paciente ligada. Vem antes das travas do lead: lá, paciente cadastrado
@@ -411,14 +415,6 @@ async function processarMensagensLead(
       );
       return;
     }
-  }
-
-  // Aluno pago do curso Voz Exponencial (§18): responde às mensagens do curso
-  // pelo mesmo número. Não é lead: só grava, sem IA (a equipe responde pelo
-  // inbox). Paciente ativo já foi tratado acima.
-  if (await ehAlunoDoCurso(telefone)) {
-    console.log("[curso] mensagem de aluno do curso gravada, sem IA de lead", { conversaId: conversa.id });
-    return;
   }
 
   // Checagem antecipada (flag e estado) para não agendar à toa. A regra

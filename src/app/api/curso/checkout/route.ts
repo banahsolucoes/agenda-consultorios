@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimiteLocal } from "@/lib/rateLimit";
 import { criarLinkInfinitePay } from "@/lib/curso/infinitepay";
+import { registrarVendaNaPlanilha } from "@/lib/curso/planilhaVendas";
 import {
   DESCRICAO_PRODUTO,
   cabecalhosCors,
@@ -59,8 +60,10 @@ export async function POST(req: NextRequest) {
   });
   if (!link.ok) return responder({ ok: false, erro: "Não conseguimos abrir o pagamento. Tente de novo." }, 502);
 
-  await prisma.alunoCurso.create({
-    data: { ...v.dados, pedido, linkCheckout: link.url, valorCentavos: config.precoCentavos },
+  const aluno = await prisma.alunoCurso.create({
+    data: { ...v.dados, origem: v.dados.origem || null, pedido, linkCheckout: link.url, valorCentavos: config.precoCentavos },
   });
-  return responder({ ok: true, url: link.url });
+  // Entra na planilha já como "Abandonou o checkout"; vira "Paga" no pagamento.
+  after(() => registrarVendaNaPlanilha(aluno));
+  return responder({ ok: true, url: link.url, pedido, valor: config.precoCentavos / 100 });
 }

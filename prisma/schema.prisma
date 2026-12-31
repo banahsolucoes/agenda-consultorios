@@ -990,10 +990,15 @@ model AlunoCurso {
   linkCheckout        String?
   status              StatusAlunoCurso @default(AGUARDANDO)
   valorCentavos       Int
+  origem              String? // coluna "Origem" da planilha, pela UTM
   transacaoNsu        String?
+  invoiceSlug         String?
+  formaPagamento      String? // "pix" | "credit_card"
+  parcelas            Int?
+  valorPagoCentavos   Int? // com os juros do parcelamento, se houver
   pagoEm              DateTime?
-  boasVindasEnviadaEm DateTime?
-  // Última aula avisada no WhatsApp (1 = boas-vindas, até 12).
+  compraConfirmadaEm  DateTime? // modelo compra_confirmada_curso_voz enviado
+  // Última aula avisada no WhatsApp (1 = mensagem de compra, até 12).
   ultimaAulaAvisada   Int              @default(0)
   ultimoAvisoEm       DateTime?
   ultimoErro          String?

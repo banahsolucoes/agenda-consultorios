@@ -12,6 +12,7 @@ import {
   primeiroNome,
   proximaAulaParaAvisar,
   validarDadosCompra,
+  origemDaVenda,
 } from "./regras";
 
 // Pagamento às 23h30 de 21/12 em São Paulo (02:30 UTC de 22/12).
@@ -21,7 +22,12 @@ const diaSP = (dia: string, hora = "12:00") => new Date(`${dia}T${hora}:00-03:00
 describe("validarDadosCompra", () => {
   it("aceita dados válidos e normaliza o telefone para E.164 sem +", () => {
     const r = validarDadosCompra({ nome: "  Maria   da Silva ", email: "Maria@Email.com ", whatsapp: "(11) 98765-4321" });
-    expect(r).toEqual({ ok: true, dados: { nome: "Maria da Silva", email: "maria@email.com", telefone: "5511987654321" } });
+    expect(r).toEqual({ ok: true, dados: { nome: "Maria da Silva", email: "maria@email.com", telefone: "5511987654321", origem: "" } });
+  });
+
+  it("guarda a origem pela UTM do formulário", () => {
+    const r = validarDadosCompra({ nome: "Maria", email: "m@x.com", whatsapp: "11987654321", utm_source: "meta", utm_medium: "pago", utm_content: "GanchoA" });
+    expect(r.ok && r.dados.origem).toBe("Tráfego (GanchoA)");
   });
 
   it("recusa e-mail, nome ou telefone inválidos", () => {
@@ -29,6 +35,16 @@ describe("validarDadosCompra", () => {
     expect(validarDadosCompra({ nome: "M", email: "m@x.com", whatsapp: "11987654321" }).ok).toBe(false);
     expect(validarDadosCompra({ nome: "Maria", email: "m@x.com", whatsapp: "123" }).ok).toBe(false);
     expect(validarDadosCompra(null).ok).toBe(false);
+  });
+});
+
+describe("origemDaVenda", () => {
+  it("mesma regra da planilha da Appmax", () => {
+    expect(origemDaVenda({})).toBe("");
+    expect(origemDaVenda({ utm_source: "organico" })).toBe("Orgânico");
+    expect(origemDaVenda({ utm_source: "ig", utm_medium: "social", utm_content: "link_in_bio" })).toBe("Orgânico (link da bio)");
+    expect(origemDaVenda({ utm_source: "meta", utm_medium: "pago", utm_content: "UltimaChamada" })).toBe("Tráfego (UltimaChamada)");
+    expect(origemDaVenda({ utm_source: "meta", utm_campaign: "Janeiro" })).toBe("Tráfego (Janeiro)");
   });
 });
 
@@ -100,7 +116,8 @@ describe("parâmetros e configuração", () => {
     expect(c.handle).toBe("prservicosdigitais");
     expect(c.precoCentavos).toBe(PRECO_CENTAVOS_PADRAO);
     expect(c.linkAreaMembros).toBe(LINK_AREA_MEMBROS_PADRAO);
-    expect(c.urlObrigado).toBeNull();
+    expect(c.precoCentavos).toBe(39700);
+    expect(c.urlObrigado).toBe("https://pamelarachid.com.br/obrigado-voz-exponencial/");
     expect(configCurso({ CURSO_PRECO_CENTAVOS: "abc" }).precoCentavos).toBe(PRECO_CENTAVOS_PADRAO);
     expect(configCurso({ CURSO_PRECO_CENTAVOS: "29700" }).precoCentavos).toBe(29700);
     expect(cursoAtivo({})).toBe(true);

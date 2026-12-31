@@ -1,14 +1,11 @@
 import { NextRequest, NextResponse, after } from "next/server";
-import { prisma } from "@/lib/prisma";
-import { consultarPagamentoInfinitePay } from "@/lib/curso/infinitepay";
 import { aposPagamentoConfirmado } from "@/lib/curso/envio";
-import { configCurso } from "@/lib/curso/regras";
+import { confirmarPagamento } from "@/lib/curso/pagamento";
 
 // POST /api/curso/infinitepay/webhook — público, chamado pela InfinitePay
 // (ARCHITECTURE.md §18). O aviso não é assinado e não traz os dados do
-// cliente: serve só para saber QUAL pedido conferir. O pagamento é confirmado
-// em /payment_check antes de liberar qualquer coisa. Idempotente: só a
-// primeira confirmação passa o aluno de AGUARDANDO para PAGO.
+// cliente: serve só para saber QUAL pedido conferir (confirmarPagamento faz o
+// /payment_check). Idempotente.
 
 export const maxDuration = 60;
 
@@ -28,27 +25,22 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true });
   }
 
-  const aluno = await prisma.alunoCurso.findUnique({ where: { pedido }, select: { id: true, status: true } });
-  if (!aluno) {
+  const r = await confirmarPagamento({
+    pedido,
+    transacaoNsu,
+    slug,
+    formaPagamento: typeof corpo.capture_method === "string" ? corpo.capture_method : null,
+    parcelas: typeof corpo.installments === "number" ? corpo.installments : null,
+  });
+  if (r.situacao === "desconhecido") {
     console.error("[curso webhook] pedido desconhecido", { pedido });
     return NextResponse.json({ ok: true });
   }
-  if (aluno.status !== "AGUARDANDO") return NextResponse.json({ ok: true });
-
-  const { handle } = configCurso();
-  const consulta = await consultarPagamentoInfinitePay({ handle, pedido, transacaoNsu, slug });
-  if (!consulta.pago) {
-    // 400 faz a InfinitePay tentar de novo mais tarde.
-    return NextResponse.json({ erro: "pagamento não confirmado" }, { status: 400 });
-  }
-
-  const mudou = await prisma.alunoCurso.updateMany({
-    where: { id: aluno.id, status: "AGUARDANDO" },
-    data: { status: "PAGO", pagoEm: new Date(), transacaoNsu },
-  });
-  if (mudou.count === 1) {
+  // 400 faz a InfinitePay tentar de novo mais tarde.
+  if (r.situacao === "nao_pago") return NextResponse.json({ erro: "pagamento não confirmado" }, { status: 400 });
+  if (r.situacao === "confirmado") {
     console.log("[curso webhook] pagamento confirmado", { pedido });
-    after(() => aposPagamentoConfirmado(aluno.id));
+    after(() => aposPagamentoConfirmado(r.alunoId));
   }
   return NextResponse.json({ ok: true });
 }

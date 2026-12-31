@@ -57,6 +57,8 @@ export async function criarLinkInfinitePay(
 export interface ResultadoConsulta {
   pago: boolean;
   valorPagoCentavos: number | null;
+  parcelas: number | null;
+  formaPagamento: string | null;
 }
 
 // Confere o pagamento na InfinitePay: o webhook não é assinado, então nada é
@@ -77,10 +79,12 @@ export async function consultarPagamentoInfinitePay(p: {
     const json = (await resp.json().catch(() => null)) as Record<string, unknown> | null;
     const pago = resp.ok && json?.success === true && json?.paid === true;
     const valor = typeof json?.paid_amount === "number" ? json.paid_amount : null;
+    const parcelas = typeof json?.installments === "number" ? json.installments : null;
+    const formaPagamento = typeof json?.capture_method === "string" ? json.capture_method : null;
     if (!pago) console.error("[curso infinitepay] pagamento não confirmado", { pedido: p.pedido, status: resp.status, json });
-    return { pago, valorPagoCentavos: valor };
+    return { pago, valorPagoCentavos: valor, parcelas, formaPagamento };
   } catch (erro) {
     console.error("[curso infinitepay] erro de rede no payment_check", { pedido: p.pedido, erro: String(erro) });
-    return { pago: false, valorPagoCentavos: null };
+    return { pago: false, valorPagoCentavos: null, parcelas: null, formaPagamento: null };
   }
 }

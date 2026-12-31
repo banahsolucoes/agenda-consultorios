@@ -39,6 +39,8 @@ import {
   enviarDocumento,
   enviarMensagemLivre,
 } from "@/lib/whatsapp/enviarMensagem";
+import { montarInstrucoesLead, perguntouValorAvaliacao, protegerAssunto } from "@/lib/ia/cursoMentoriaRegras";
+import { consultarAlunoDoCurso } from "@/lib/whatsapp/alunosCursoSheets";
 import type { CanalWhatsAppResolvido } from "@/lib/whatsapp/canal";
 import { aguardarVezDeResponder, chegouMensagemNova, liberarTrava, ultimaEntradaLida } from "@/lib/ia/filaResposta";
 
@@ -49,6 +51,7 @@ import { aguardarVezDeResponder, chegouMensagemNova, liberarTrava, ultimaEntrada
 // Caminho relativo à raiz do projeto. Na Vercel o arquivo entra no bundle da
 // função do webhook por outputFileTracingIncludes (next.config.ts).
 export const CAMINHO_PROMPT_LEAD = "src/lib/whatsapp/prompts/lead-consultorio.md";
+export const CAMINHO_PROMPT_CURSO = "src/lib/whatsapp/prompts/curso-mentoria.md"; // §10.36
 
 const NOME_ARQUIVO_MIDIA_KIT = "Midia Kit - Dra. Pamela Rachid.pdf";
 const CAMINHO_PUBLICO_MIDIA_KIT = "/midia-kit-pamela-rachid.pdf";
@@ -58,20 +61,28 @@ const CAMINHO_PUBLICO_MIDIA_KIT = "/midia-kit-pamela-rachid.pdf";
 export const VERSAO_MIDIA_KIT = "2026-12-10";
 const APP_URL_PADRAO = "https://agenda.banahdigital.com.br";
 
-let promptEmCache: string | null = null;
+const promptsEmCache = new Map<string, string>();
 
-export function carregarPromptLead(): string | null {
-  if (promptEmCache) return promptEmCache;
+function carregarPrompt(caminho: string): string | null {
+  const emCache = promptsEmCache.get(caminho);
+  if (emCache) return emCache;
   try {
-    promptEmCache = readFileSync(path.join(process.cwd(), CAMINHO_PROMPT_LEAD), "utf8");
-    return promptEmCache;
+    const texto = readFileSync(path.join(process.cwd(), caminho), "utf8");
+    promptsEmCache.set(caminho, texto);
+    return texto;
   } catch (erro) {
-    console.error(
-      `[lead ia] não foi possível ler ${CAMINHO_PROMPT_LEAD}:`,
-      erro instanceof Error ? erro.message : "erro desconhecido"
-    );
+    console.error(`[lead ia] não foi possível ler ${caminho}:`, erro instanceof Error ? erro.message : "erro desconhecido");
     return null;
   }
+}
+
+export function carregarPromptLead(): string | null {
+  return carregarPrompt(CAMINHO_PROMPT_LEAD);
+}
+
+// Texto bruto, ainda com as marcas [ATE_31_12] (montarInstrucoesLead as trata).
+export function carregarPromptCurso(): string | null {
+  return carregarPrompt(CAMINHO_PROMPT_CURSO);
 }
 
 export function urlMidiaKit(): string {
@@ -204,10 +215,16 @@ async function responderNaVez(params: ResponderLeadParams): Promise<void> {
   }
 
   const prompt = carregarPromptLead();
-  if (!prompt) return;
+  const promptCurso = carregarPromptCurso();
+  if (!prompt || !promptCurso) return;
 
+  // Já comprou o curso? (§10.36) Nunca lança; "não sei" segue como lead.
+  const aluno = await consultarAlunoDoCurso(telefone);
+  const agora = new Date();
+  const instrucoes = montarInstrucoesLead({ promptLead: prompt, promptCurso, aluno, agora });
   const contexto = montarContexto({
-    agora: new Date(),
+    agora,
+    alunoDoCurso: aluno,
     nomeContato,
     palavraCta: palavraCta ?? null,
     origem: origem ?? "pessoa_escreveu",
@@ -223,7 +240,7 @@ async function responderNaVez(params: ResponderLeadParams): Promise<void> {
     const response = await client.messages.create({
       model: MODELO,
       max_tokens: 2048,
-      system: `${prompt}\n\n${contexto}`,
+      system: `${instrucoes}\n\n${contexto}`,
       output_config: { format: { type: "json_schema", schema: SAIDA_LEAD_SCHEMA } },
       messages: turnos,
     });
@@ -236,6 +253,22 @@ async function responderNaVez(params: ResponderLeadParams): Promise<void> {
       });
       return;
     }
+    // Curso, mentoria, aluno ou reembolso (§10.36): sem PDF, convite, textos
+    // fixos nem valor da avaliação; reembolso sempre passa para humano.
+    const protegida = protegerAssunto(saida, {
+      promptLead: prompt,
+      promptCurso,
+      aluno,
+      perguntouValorAvaliacao: perguntouValorAvaliacao(turnos),
+    });
+    saida = protegida.saida;
+    console.log("[lead ia] assunto", {
+      conversaId,
+      assunto: saida.assunto,
+      alunoDoCurso: aluno.situacao,
+      retiradas: protegida.retiradas,
+      reembolsoForcado: protegida.reembolsoForcado,
+    });
     // Sem repetir frase já enviada; apresentação da Dra. e mídia kit uma vez só
     // por conversa (§10.33). Antes de garantirEntregaOuPassagem: se não sobrar
     // nada, vira passagem para humano.

@@ -12,7 +12,6 @@ import { criarPrismaMemoria } from "./prismaMemoria.testeUtil";
 const banco = vi.hoisted(() => ({ prisma: null as any }));
 const tarefas = vi.hoisted(() => ({ lista: [] as Promise<unknown>[] }));
 const anthropic = vi.hoisted(() => ({ create: vi.fn() }));
-const curso = vi.hoisted(() => ({ ehAlunoDoCurso: vi.fn(async () => false) }));
 const envio = vi.hoisted(() => ({
   enviarDigitando: vi.fn(),
   enviarMensagemLivre: vi.fn(),
@@ -46,15 +45,18 @@ vi.mock("@/lib/ia/responderWhatsapp", () => ({
 }));
 vi.mock("@/lib/whatsapp/confirmacaoDiaEnvio", () => ({ planejarRespostaConfirmacaoDia: vi.fn(async () => null) }));
 vi.mock("@/lib/whatsapp/lembrete30minEnvio", () => ({ houveLembrete30minRecente: vi.fn(async () => false) }));
+const curso = vi.hoisted(() => ({ consultarAlunoDoCurso: vi.fn() }));
+vi.mock("@/lib/whatsapp/alunosCursoSheets", () => curso);
 vi.mock("@/lib/whatsapp/leadsPlanilhaEnvio", () => ({ processarStatusLeadsPlanilha: vi.fn() }));
 vi.mock("@/lib/ia/comandoEquipe", () => ({ processarComandoEquipe: vi.fn() }));
-vi.mock("@/lib/curso/envio", () => curso);
 vi.mock("@/lib/ia/leadRegras", async (original) => ({
   ...(await original<typeof import("@/lib/ia/leadRegras")>()),
   tempoDigitacaoMs: () => 0,
 }));
 
 import { POST } from "./route";
+import { enviarNotificacaoHumano } from "@/lib/ia/responderWhatsapp";
+import { planejarRespostaConfirmacaoDia } from "@/lib/whatsapp/confirmacaoDiaEnvio";
 import { CONFIG_FILA } from "@/lib/ia/filaResposta";
 
 const SEGREDO = "segredo-teste";
@@ -139,9 +141,9 @@ const entradas = () => banco.prisma.mensagemWhatsapp.linhas.filter((m: any) => m
 
 beforeEach(() => {
   vi.clearAllMocks();
-  curso.ehAlunoDoCurso.mockResolvedValue(false);
   anthropic.create.mockReset(); // descarta respostas "Once" que sobraram de outro teste
   tarefas.lista = [];
+  curso.consultarAlunoDoCurso.mockResolvedValue({ situacao: "nao_sei" });
   banco.prisma = criarPrismaMemoria();
   banco.prisma.canalWhatsApp.linhas.push({
     id: "canal1",
@@ -188,19 +190,6 @@ describe("webhook: idempotência", () => {
     expect(anthropic.create).not.toHaveBeenCalled();
     await terminarTarefas();
     expect(anthropic.create).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("webhook: aluno do curso Voz Exponencial (§18)", () => {
-  it("mensagem de aluno pago é gravada, mas a IA do lead não responde", async () => {
-    curso.ehAlunoDoCurso.mockResolvedValue(true);
-    const r = await postar(payloadMensagens([texto("Oi, não achei a aula 2")]));
-    expect(r.status).toBe(200);
-    await terminarTarefas();
-    expect(entradas()).toHaveLength(1);
-    expect(curso.ehAlunoDoCurso).toHaveBeenCalledWith(TELEFONE);
-    expect(anthropic.create).not.toHaveBeenCalled();
-    expect(enviados()).toEqual([]);
   });
 });
 
@@ -653,5 +642,120 @@ describe("bloco da apresentação: a plataforma garante a ordem (§10.34)", () =
     await postar(payloadMensagens([texto("tenho rouquidão")]));
     await terminarTarefas();
     expect(enviados().filter((t) => /ESPECIAL DE NATAL/.test(t))).toHaveLength(1);
+  });
+});
+
+describe("reação com emoji (§10.36)", () => {
+  const reacao = (id = `wamid.reac${++seqWamid}`) => ({ from: TELEFONE, id, type: "reaction", reaction: { message_id: "wamid.x", emoji: "❤️" } });
+
+  it("a) aluno só reage com ❤️: gravada, silêncio total", async () => {
+    curso.consultarAlunoDoCurso.mockResolvedValue({ situacao: "sim", nome: "Ana", pedido: "1" });
+    await postar(payloadMensagens([reacao()]));
+    await terminarTarefas();
+    expect(entradas()).toHaveLength(1);
+    expect(anthropic.create).not.toHaveBeenCalled();
+    expect(envio.enviarDigitando).not.toHaveBeenCalled();
+    expect(enviados()).toEqual([]);
+    expect(conversa().estado).toBe("aberta");
+  });
+
+  it("reação durante a espera: o texto anterior é respondido uma vez e ela não entra no histórico da IA", async () => {
+    await postar(payloadMensagens([texto("Tenho rouquidão")]));
+    await esperar(15);
+    await postar(payloadMensagens([reacao()]));
+    await terminarTarefas();
+    expect(anthropic.create).toHaveBeenCalledTimes(1);
+    expect(anthropic.create.mock.calls[0][0].messages).toEqual([{ role: "user", content: "Tenho rouquidão" }]);
+    expect(enviados()).toEqual(["Resposta 1", "Vamos agendar?"]);
+  });
+
+  it("texto e reação no mesmo lote: responde o texto", async () => {
+    await postar(payloadMensagens([texto("Oi"), reacao()]));
+    await terminarTarefas();
+    expect(anthropic.create).toHaveBeenCalledTimes(1);
+    expect(enviados()).toHaveLength(2);
+  });
+
+  it("reação no meio do envio não interrompe a resposta", async () => {
+    let reagiu = false;
+    envio.enviarMensagemLivre.mockImplementation(async () => {
+      if (!reagiu) {
+        reagiu = true;
+        await esperar(5);
+        await postar(payloadMensagens([reacao()]));
+      }
+      return { sucesso: true, wamid: "wamid.outreac" };
+    });
+    await postar(payloadMensagens([texto("Oi")]));
+    await terminarTarefas();
+    expect(anthropic.create).toHaveBeenCalledTimes(1);
+    expect(enviados()).toEqual(["Resposta 1", "Vamos agendar?"]);
+  });
+
+  it("a confirmação do dia continua recebendo a reação (aviso à equipe, como antes)", async () => {
+    const tarefa = vi.fn(async () => {});
+    vi.mocked(planejarRespostaConfirmacaoDia).mockResolvedValueOnce(tarefa);
+    await postar(payloadMensagens([reacao()]));
+    await terminarTarefas();
+    expect(vi.mocked(planejarRespostaConfirmacaoDia).mock.calls[0][0].novas.map((m) => m.tipo)).toEqual(["reaction"]);
+    expect(tarefa).toHaveBeenCalledTimes(1);
+    expect(anthropic.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("curso e mentoria (§10.36)", () => {
+  const saidaIa = (extra: object) => ({
+    stop_reason: "end_turn",
+    content: [{ type: "text", text: JSON.stringify({ passarParaHumano: null, encerrar: false, acolhimentoTriste: false, ...extra }) }],
+  });
+  const CONVITE = { texto: "Vamos agendar sua avaliação?", botoes: ["SIM", "TIRAR DÚVIDAS"] };
+
+  it("aluno: instruções só do curso; PDF e convite que a IA mandar não saem", async () => {
+    curso.consultarAlunoDoCurso.mockResolvedValue({ situacao: "sim", nome: "Ana Souza", pedido: "1234" });
+    anthropic.create.mockResolvedValue(
+      saidaIa({
+        assunto: "AVALIACAO",
+        mensagens: [{ texto: "Por nada! Conseguiu acessar o curso?", botoes: [], enviarMidiaKitDepois: true }, CONVITE],
+      })
+    );
+    await postar(payloadMensagens([texto("obrigado")]));
+    await terminarTarefas();
+    const { system } = anthropic.create.mock.calls[0][0];
+    expect(system).toContain("alunoDoCurso: sim (nome na compra: Ana Souza; pedido: 1234)");
+    expect(system).not.toContain("## O roteiro");
+    expect(system).not.toContain("ENVIAR_MIDIA_KIT");
+    expect(enviados()).toEqual(["Por nada! Conseguiu acessar o curso?"]);
+    expect(envio.enviarDocumento).not.toHaveBeenCalled();
+    expect(conversa().estado).toBe("aberta");
+  });
+
+  it("d) reembolso sem passarParaHumano: o código passa para humano e avisa a equipe", async () => {
+    curso.consultarAlunoDoCurso.mockResolvedValue({ situacao: "sim", nome: "Ana Souza", pedido: "1234" });
+    anthropic.create.mockResolvedValue(
+      saidaIa({ assunto: "REEMBOLSO", mensagens: [{ texto: "Seu pedido está anotado e vamos dar andamento.", botoes: [] }] })
+    );
+    await postar(payloadMensagens([texto("quero reembolso")]));
+    await terminarTarefas();
+    expect(enviados()).toEqual(["Seu pedido está anotado e vamos dar andamento."]);
+    expect(conversa().estado).toBe("aguardando_humano");
+    expect(vi.mocked(enviarNotificacaoHumano).mock.calls[0][0]).toMatch(/Resumo: REEMBOLSO CURSO.*Ana Souza.*1234/);
+  });
+
+  it("resposta que só tinha o convite: frase de retorno e passagem", async () => {
+    anthropic.create.mockResolvedValue(saidaIa({ assunto: "CURSO", mensagens: [CONVITE] }));
+    await postar(payloadMensagens([texto("e o curso?")]));
+    await terminarTarefas();
+    expect(enviados()).toEqual(["Vamos verificar aqui e já te retornamos 😊"]);
+    expect(conversa().estado).toBe("aguardando_humano");
+  });
+
+  it("i) \"não sei\" (planilha fora do ar): a IA responde com o roteiro + curso", async () => {
+    await postar(payloadMensagens([texto("tenho rouquidão")]));
+    await terminarTarefas();
+    const { system } = anthropic.create.mock.calls[0][0];
+    expect(system).toContain("alunoDoCurso: não sei");
+    expect(system).toContain("## O roteiro");
+    expect(system).toContain("# Curso Voz Exponencial e Mentoria FonoElite");
+    expect(enviados()).toEqual(["Resposta 1", "Vamos agendar?"]);
   });
 });
