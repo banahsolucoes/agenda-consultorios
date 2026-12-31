@@ -93,21 +93,22 @@ pedido no navegador).
 <script nowprocket>
 (function () {
   var API = 'https://banahdigital.vercel.app/api/curso/pedido';
-  var PIXEL = '421312914255371';
+  // Os dois pixels do site: 421312914255371 (Pixel Cat) e 768225532683781 (PixelYourSite).
+  var PIXELS = ['421312914255371', '768225532683781'];
   var q = new URLSearchParams(window.location.search);
   var pedido = q.get('order_nsu');
   var titulo = document.getElementById('vx-titulo');
   var texto = document.getElementById('vx-texto');
   var tentativas = 0;
 
-  // Pixel: o do site carrega atrasado (WP Rocket). Se ainda não existe, carrega o mesmo pixel agora.
+  // Pixel: o do site carrega atrasado (WP Rocket). Se ainda não existe, carrega os mesmos pixels agora.
   if (!window.fbq) {
     !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
     n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
     n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
     t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,
     document,'script','https://connect.facebook.net/en_US/fbevents.js');
-    fbq('init', PIXEL);
+    PIXELS.forEach(function (id) { fbq('init', id); });
     fbq('track', 'PageView');
   }
 
@@ -142,7 +143,7 @@ pedido no navegador).
   function mostrarPago(ok) {
     if (ok) {
       titulo.textContent = 'Pagamento confirmado! 🎉';
-      texto.textContent = 'Bem-vinda ao Voz Exponencial. Você vai receber uma mensagem no WhatsApp agora, e o acesso ao curso chega no seu e-mail. Qualquer dúvida, é só responder a mensagem.';
+      texto.textContent = 'Boas-vindas ao Voz Exponencial! Você vai receber uma mensagem no WhatsApp agora, e o acesso ao curso chega no seu e-mail. Qualquer dúvida, é só responder a mensagem.';
     } else {
       titulo.textContent = 'Recebemos seu pedido';
       texto.textContent = 'Assim que o pagamento for confirmado, você recebe uma mensagem no WhatsApp e o acesso ao curso chega no seu e-mail.';
@@ -150,5 +151,4 @@ pedido no navegador).
   }
 })();
 </script>
-
 ```
