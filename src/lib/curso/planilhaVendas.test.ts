@@ -55,7 +55,7 @@ describe("planilha de vendas", () => {
     expect(valoresDaVenda(pago, "Enviado 01/01 10:06")).toMatchObject({
       status: "Paga",
       total: 476.4,
-      pagamento: "Cartão de crédito",
+      pagamento: "CreditCard",
       parcelas: 12,
       whatsapp: "Enviado 01/01 10:06",
     });

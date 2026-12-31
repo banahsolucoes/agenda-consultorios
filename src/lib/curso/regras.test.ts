@@ -13,6 +13,7 @@ import {
   proximaAulaParaAvisar,
   validarDadosCompra,
   origemDaVenda,
+  precoPadrao,
 } from "./regras";
 
 // Pagamento às 23h30 de 21/12 em São Paulo (02:30 UTC de 22/12).
@@ -35,6 +36,16 @@ describe("validarDadosCompra", () => {
     expect(validarDadosCompra({ nome: "M", email: "m@x.com", whatsapp: "11987654321" }).ok).toBe(false);
     expect(validarDadosCompra({ nome: "Maria", email: "m@x.com", whatsapp: "123" }).ok).toBe(false);
     expect(validarDadosCompra(null).ok).toBe(false);
+  });
+});
+
+describe("precoPadrao", () => {
+  it("R$ 397 até 31/01/2027 23:59 em SP, R$ 797 a partir de 01/02", () => {
+    expect(precoPadrao(new Date("2027-01-01T03:00:00Z"))).toBe(39700);
+    expect(precoPadrao(new Date("2027-02-01T02:59:59Z"))).toBe(39700);
+    expect(precoPadrao(new Date("2027-02-01T03:00:00Z"))).toBe(79700);
+    expect(configCurso({}, new Date("2027-02-15T12:00:00Z")).precoCentavos).toBe(79700);
+    expect(configCurso({ CURSO_PRECO_CENTAVOS: "29700" }, new Date("2027-02-15T12:00:00Z")).precoCentavos).toBe(29700);
   });
 });
 
@@ -112,7 +123,7 @@ describe("parâmetros e configuração", () => {
   });
 
   it("valores padrão e trava", () => {
-    const c = configCurso({});
+    const c = configCurso({}, new Date("2027-01-10T12:00:00Z"));
     expect(c.handle).toBe("prservicosdigitais");
     expect(c.precoCentavos).toBe(PRECO_CENTAVOS_PADRAO);
     expect(c.linkAreaMembros).toBe(LINK_AREA_MEMBROS_PADRAO);
