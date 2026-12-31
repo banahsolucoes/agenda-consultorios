@@ -17,7 +17,15 @@ export const MODELO_AULA = "aula_voz_exp_aviso";
 
 export const LINK_AREA_MEMBROS_PADRAO = "https://members.kiwify.com/?club=87128f72-3c1c-464d-9282-cb2b297a38e4";
 export const INFINITEPAY_HANDLE_PADRAO = "prservicosdigitais";
-export const PRECO_CENTAVOS_PADRAO = 39700; // a partir de 01/01/2027
+export const PRECO_CENTAVOS_PADRAO = 39700; // de 01/01 a 31/01/2027
+export const PRECO_CENTAVOS_FEVEREIRO = 79700; // a partir de 01/02/2027 00:00 (SP)
+// 01/02/2027 00:00 em São Paulo (UTC-3, sem horário de verão).
+export const INICIO_PRECO_FEVEREIRO = new Date("2027-02-01T03:00:00Z");
+
+// Preço do dia quando CURSO_PRECO_CENTAVOS não está definido.
+export function precoPadrao(agora: Date): number {
+  return agora.getTime() >= INICIO_PRECO_FEVEREIRO.getTime() ? PRECO_CENTAVOS_FEVEREIRO : PRECO_CENTAVOS_PADRAO;
+}
 export const URL_OBRIGADO_PADRAO = "https://pamelarachid.com.br/obrigado-voz-exponencial/";
 export const DESCRICAO_PRODUTO = "Curso Voz Exponencial";
 export const ORIGENS_PADRAO = ["https://pamelarachid.com.br", "https://www.pamelarachid.com.br"];
@@ -32,11 +40,11 @@ export interface ConfigCurso {
   origensPermitidas: string[];
 }
 
-export function configCurso(env: Env = process.env): ConfigCurso {
+export function configCurso(env: Env = process.env, agora: Date = new Date()): ConfigCurso {
   const preco = Number(env.CURSO_PRECO_CENTAVOS);
   return {
     handle: env.INFINITEPAY_HANDLE?.trim() || INFINITEPAY_HANDLE_PADRAO,
-    precoCentavos: Number.isInteger(preco) && preco >= 100 ? preco : PRECO_CENTAVOS_PADRAO,
+    precoCentavos: Number.isInteger(preco) && preco >= 100 ? preco : precoPadrao(agora),
     linkAreaMembros: env.CURSO_LINK_AREA_MEMBROS?.trim() || LINK_AREA_MEMBROS_PADRAO,
     urlObrigado: env.CURSO_URL_OBRIGADO?.trim() || URL_OBRIGADO_PADRAO,
     origensPermitidas: env.CURSO_ORIGENS_PERMITIDAS
@@ -156,6 +164,6 @@ export function formatarReais(centavos: number): string {
 
 export function formaPagamentoPlanilha(metodo: string | null | undefined): string {
   if (metodo === "pix") return "Pix";
-  if (metodo === "credit_card") return "Cartão de crédito";
+  if (metodo === "credit_card") return "CreditCard"; // mesmo texto da Appmax na planilha
   return metodo ?? "";
 }

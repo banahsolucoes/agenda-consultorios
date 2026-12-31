@@ -126,9 +126,28 @@ export async function aposPagamentoConfirmado(alunoId: string, env: Env = proces
   if (!c) {
     await prisma.alunoCurso.update({ where: { id: aluno.id }, data: { ultimoErro: "canal do consultório não encontrado" } });
     await registrarVendaNaPlanilha(aluno, "Erro: canal do WhatsApp não encontrado", env);
+    await avisarFalha(aluno, "a mensagem de compra não saiu (canal do WhatsApp não encontrado)", env);
     return;
   }
   await enviarCompraConfirmada(aluno, c, env);
+}
+
+// Aviso à equipe quando uma venda paga não completou alguma etapa.
+export function textoAvisoFalha(a: { nome: string; pedido: string; telefone: string }, problema: string): string {
+  return [
+    "⚠️ Venda do Voz Exponencial com problema",
+    `Pedido: ${a.pedido}`,
+    `Nome: ${a.nome}`,
+    `WhatsApp: ${formatarTelefoneExibicao(a.telefone)}`,
+    `Problema: ${problema}.`,
+    "O pagamento está confirmado. Confira e fale com o aluno.",
+  ].join("\n");
+}
+
+async function avisarFalha(a: { nome: string; pedido: string; telefone: string }, problema: string, env: Env) {
+  await enviarAvisoEquipe(textoAvisoFalha(a, problema), env).catch((erro) =>
+    console.error("[curso] falha no aviso de problema à equipe", String(erro))
+  );
 }
 
 type AlunoCompleto = NonNullable<Awaited<ReturnType<typeof prisma.alunoCurso.findUnique>>>;
@@ -141,14 +160,20 @@ async function enviarCompraConfirmada(aluno: AlunoCompleto, c: CanalCurso, env: 
   if (!r.sucesso) {
     console.error("[curso] FALHA na mensagem de compra", { pedido: aluno.pedido, erro: r.erro });
     await prisma.alunoCurso.update({ where: { id: aluno.id }, data: { ultimoErro: `compra: ${r.erro}` } });
-    await registrarVendaNaPlanilha(aluno, `Erro: ${String(r.erro ?? "falha no envio").slice(0, 120)}`, env);
+    const naPlanilha = await registrarVendaNaPlanilha(aluno, `Erro: ${String(r.erro ?? "falha no envio").slice(0, 120)}`, env);
+    // Só no primeiro erro: o cron tenta de novo todo dia e não repete o aviso.
+    if (!aluno.ultimoErro?.startsWith("compra:")) {
+      await avisarFalha(aluno, `a mensagem de compra no WhatsApp falhou (${String(r.erro ?? "erro").slice(0, 80)})${naPlanilha ? "" : " e a venda não entrou na planilha"}`, env);
+    }
     return false;
   }
   await prisma.alunoCurso.update({
     where: { id: aluno.id },
     data: { compraConfirmadaEm: agora, ultimoAvisoEm: agora, ultimaAulaAvisada: 1, ultimoErro: null },
   });
-  await registrarVendaNaPlanilha(aluno, textoEnviado(agora), env);
+  if (!(await registrarVendaNaPlanilha(aluno, textoEnviado(agora), env))) {
+    await avisarFalha(aluno, "a venda não entrou na planilha (a mensagem de compra saiu)", env);
+  }
   await gravarNoHistorico(
     c,
     aluno.telefone,
