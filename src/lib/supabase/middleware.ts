@@ -27,6 +27,9 @@ export async function updateSession(request: NextRequest) {
   // Aviso de gravação (§10.26): chamado pelo Apps Script do Google, sem
   // cookie; a rota confere o x-cron-secret, como as de cron.
   const ehRotaGravacaoMovida = path === "/api/gravacao-movida";
+  // Curso Voz Exponencial (§18): formulário do site e webhook da InfinitePay,
+  // sem cookie por definição.
+  const ehRotaCurso = path.startsWith("/api/curso/");
   const ip = obterIp(request);
 
   // /api/auth (login/signup) é o alvo mais óbvio de força bruta, por isso
@@ -73,7 +76,7 @@ export async function updateSession(request: NextRequest) {
   const { data: { user } } = await supabase.auth.getUser();
 
   // rotas de API protegidas exigem login (exceto /api/auth e /api/f/*)
-  const rotaProtegida = path.startsWith("/api/") && !ehRotaAuth && !ehRotaFormularioPublico && !ehRotaCron && !ehRotaGravacaoMovida;
+  const rotaProtegida = path.startsWith("/api/") && !ehRotaAuth && !ehRotaFormularioPublico && !ehRotaCron && !ehRotaGravacaoMovida && !ehRotaCurso;
 
   if (rotaProtegida && !user) {
     return NextResponse.json({ erro: "não autenticado" }, { status: 401 });
