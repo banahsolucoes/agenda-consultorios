@@ -860,6 +860,7 @@ export function montarContexto(ctx: ContextoLead): string {
     "## Formato da resposta",
     "Responda só no formato estruturado pedido:",
     "- `assunto`: AVALIACAO, CURSO, MENTORIA, ALUNO ou REEMBOLSO, conforme o que a pessoa quer agora (na dúvida, AVALIACAO).",
+    "- Só quando `assunto` é CURSO: no máximo 3 mensagens, contando a saudação e a pergunta final, e `botoes` sempre vazio.",
     "- `mensagens`: até 6, enviadas nesta ordem, cada uma num balão separado (uma ideia por mensagem). Cada uma tem `texto` e `botoes` (até 3 botões de no máximo 20 caracteres; lista vazia se não houver). A mensagem com botões é sempre a última.",
     ...(ehAluno ? [] : [`- Ação ENVIAR_MIDIA_KIT: marque \`enviarMidiaKitDepois: true\` na mensagem que deve vir logo antes do PDF. O PDF é enviado logo depois dela, com a legenda "${LEGENDA_MIDIA_KIT}" (não escreva essa frase), e antes da mensagem seguinte. Marque no máximo uma mensagem, e só se o material ainda não foi enviado nesta conversa.`]),
     "- `passarParaHumano`: { resumo } ou null (ação PASSAR_PARA_HUMANO).",

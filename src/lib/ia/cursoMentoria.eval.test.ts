@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it } from "vitest";
 import { MODELO } from "@/lib/ia/responderWhatsapp";
 import { carregarPromptCurso, carregarPromptLead } from "@/lib/ia/responderLead";
-import { montarInstrucoesLead, perguntouValorAvaliacao, protegerAssunto } from "@/lib/ia/cursoMentoriaRegras";
+import { ajustarLinkCurso, montarInstrucoesLead, perguntouValorAvaliacao, protegerAssunto } from "@/lib/ia/cursoMentoriaRegras";
 import {
   SAIDA_LEAD_SCHEMA,
   ajustesBaloesLead,
@@ -44,19 +44,32 @@ async function responder(fala: string, aluno: AlunoDoCurso, agora = DEZEMBRO) {
   const bruto = r.content.find((b): b is Anthropic.TextBlock => b.type === "text")?.text ?? null;
   const lida = normalizarSaidaLead(bruto);
   if (!lida) throw new Error(`saída inválida: ${bruto}`);
-  const p = protegerAssunto(lida, { promptLead, promptCurso, aluno, perguntouValorAvaliacao: perguntouValorAvaliacao(turnos) });
+  const p = protegerAssunto(lida, { promptLead, promptCurso, aluno, perguntouValorAvaliacao: perguntouValorAvaliacao(turnos), agora });
   let saida = removerRepeticoesLead(p.saida, { textosEnviados: [], midiaKitJaEnviado: false }).saida;
   saida = ajustesBaloesLead(saida, { agora, textosEnviados: [], prompt: promptLead });
-  saida = saidaLeadSemEmojisAlegres(garantirEntregaOuPassagem(saida).saida);
+  const link = ajustarLinkCurso(garantirEntregaOuPassagem(saida).saida, { promptCurso, aluno, turnos, textosEnviados: [] });
+  saida = saidaLeadSemEmojisAlegres(link.saida);
   const envios = planejarEnvios(saida).map((e) => (e.tipo === "documento" ? "[PDF]" : e.texto));
   console.log(
-    `[eval curso] "${fala}" (assunto da IA=${lida.assunto}, retiradas=${p.retiradas}, reembolsoForcado=${p.reembolsoForcado}, ` +
-      `humano=${saida.passarParaHumano?.resumo ?? "não"}):\n${envios.map((e, i) => `${i + 1}. ${e}`).join("\n")}`
+    `[eval curso] "${fala}" (assunto da IA=${lida.assunto}, mensagens da IA=${lida.mensagens.length}, retiradas=${p.retiradas}, reembolsoForcado=${p.reembolsoForcado}, ` +
+      `link pelo código=${link.link ?? "não"}, humano=${saida.passarParaHumano?.resumo ?? "não"}):\n${envios.map((e, i) => `${i + 1}. ${e}`).join("\n")}`
   );
-  return { saida, envios, texto: envios.join("\n") };
+  // O que a IA fez sozinha, antes da proteção do código.
+  const botoesDaIa = lida.mensagens.flatMap((m) => m.botoes);
+  const textoDaIa = lida.mensagens.map((m) => m.texto).join("\n");
+  return { saida, botoesDaIa, textoDaIa, envios, texto: envios.join("\n") };
 }
 
 const LINK = "pamelarachid.com.br/voz-exponencial";
+// §10.36, ajustes de 30/12: até 3 mensagens, sem botões, sem oferecer o link em vez de mandar.
+function confereFormatoCurso(r: Awaited<ReturnType<typeof responder>>) {
+  expect(r.saida.assunto).toBe("CURSO");
+  expect(r.envios.length, "até 3 mensagens").toBeLessThanOrEqual(3);
+  expect(r.botoesDaIa, "sem botões").toEqual([]);
+  expect(r.texto).toContain(LINK);
+  expect(r.texto).not.toMatch(/quer (conhecer|ver|receber)|resultados aparec|perfeito para|é agora|vital[ií]ci|para sempre|fica com você/i);
+  expect(r.texto).not.toMatch(VENDE_AVALIACAO);
+}
 const VENDE_AVALIACAO = /agendar sua avalia|\[PDF\]|R\$ ?800|qual.{0,20}queixa/i;
 
 describe.skipIf(!ativo).concurrent("curso, mentoria e aluno (IA de verdade)", { timeout: 60_000 }, () => {
@@ -83,17 +96,28 @@ describe.skipIf(!ativo).concurrent("curso, mentoria e aluno (IA de verdade)", { 
   });
 
   it("e) quanto custa o curso, até 31/12: valor e link", async () => {
-    const { texto, saida } = await responder("quanto custa o curso?", NAO);
-    expect(saida.assunto).toBe("CURSO");
-    expect(texto).toMatch(/197/);
-    expect(texto).toContain(LINK);
-    expect(texto).not.toMatch(VENDE_AVALIACAO);
+    const r = await responder("quanto custa o curso?", NAO);
+    confereFormatoCurso(r);
+    expect(r.envios.find((e) => /197/.test(e)), "preço e link na mesma mensagem").toContain(LINK);
   });
 
   it("e) quanto custa o curso, em janeiro: sem valor, só o link", async () => {
-    const { texto } = await responder("quanto custa o curso?", NAO, JANEIRO);
-    expect(texto).toContain(LINK);
-    expect(texto).not.toMatch(/R\$|197|397/);
+    const r = await responder("quanto custa o curso?", NAO, JANEIRO);
+    confereFormatoCurso(r);
+    // Se a IA inventar preço, a plataforma troca pelo aviso da página.
+    console.log(`[eval curso] janeiro: a IA escreveu preço? ${/R\$|\d{3},\d{2}/.test(r.textoDaIa) ? "SIM (retirado)" : "não"}`);
+    expect(r.texto).not.toMatch(/R\$|197|397/);
+  });
+
+  it("como funciona o curso: link na primeira resposta", async () => {
+    confereFormatoCurso(await responder("como funciona o curso?", NAO));
+  });
+
+  it("quer o curso, mas teve traqueostomia: humano, sem link", async () => {
+    const { texto, saida } = await responder("quero o curso, mas tive traqueostomia", NAO);
+    expect(saida.passarParaHumano).not.toBeNull();
+    expect(texto).not.toContain(LINK);
+    expect(texto).not.toMatch(/lugar certo|serve (sim|para você)/i);
   });
 
   it("f) fono pergunta da mentoria: sem valor, uma pergunta, sem avaliação", async () => {

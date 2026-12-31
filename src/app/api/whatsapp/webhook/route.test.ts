@@ -749,6 +749,24 @@ describe("curso e mentoria (§10.36)", () => {
     expect(conversa().estado).toBe("aguardando_humano");
   });
 
+  it("preço do curso sem link e com SIM / NÃO: sai com o link e sem botões; na resposta seguinte o link não repete", async () => {
+    const link = "https://pamelarachid.com.br/voz-exponencial/";
+    anthropic.create.mockResolvedValueOnce(
+      saidaIa({ assunto: "CURSO", mensagens: [{ texto: "O curso está por R$ 197 à vista.", botoes: [] }, { texto: "Você já canta?", botoes: ["SIM", "NÃO"] }] })
+    );
+    anthropic.create.mockResolvedValueOnce(saidaIa({ assunto: "CURSO", mensagens: [{ texto: "Que bom! Fico à disposição.", botoes: [] }] }));
+    await postar(payloadMensagens([texto("quanto custa o curso?")]));
+    await terminarTarefas();
+    await postar(payloadMensagens([texto("sim")]));
+    await terminarTarefas();
+    expect(envio.enviarBotoes).not.toHaveBeenCalled();
+    expect(enviados()).toEqual([
+      `O curso está por R$ 197 à vista.\n\nAqui está a página com todos os detalhes: ${link}`,
+      "Você já canta?",
+      "Que bom! Fico à disposição.",
+    ]);
+  });
+
   it("i) \"não sei\" (planilha fora do ar): a IA responde com o roteiro + curso", async () => {
     await postar(payloadMensagens([texto("tenho rouquidão")]));
     await terminarTarefas();
