@@ -1861,7 +1861,7 @@ Os demais textos gravados no histórico (`lembrete_sessao_*_v2`, `link_sessao_di
 **Instruções** (`src/lib/whatsapp/prompts/curso-mentoria.md`, já coberto pelo `outputFileTracingIncludes` `prompts/**/*.md`; conferido no `.nft.json` do build). `montarInstrucoesLead` (`src/lib/ia/cursoMentoriaRegras.ts`):
 - aluno = sim: abertura curta (no código) + seções "Quem você é", "Acolhimento" e "Estilo" do `lead-consultorio.md` + `curso-mentoria.md`. **Não renomear essas três seções** (há teste). O valor da avaliação não está nessas instruções: se o aluno pedir, a IA passa para humano. O contexto também não oferece a ação ENVIAR_MIDIA_KIT.
 - não / não sei: `lead-consultorio.md` inteiro + `curso-mentoria.md`. O topo do lead manda identificar o assunto primeiro e diz que, em curso ou mentoria, vale o `curso-mentoria.md`.
-- `promptCursoVigente`: as linhas entre `[ATE_31_12]` e `[/ATE_31_12]` só entram até 31/12/2026 23:59 de São Paulo (`FIM_VALOR_CURSO_SP`); as marcas nunca vão para a IA.
+- `promptCursoVigente`: as linhas entre `[ATE_31_12]` e `[/ATE_31_12]` só entram até 31/12/2026 23:59 de São Paulo (`FIM_VALOR_CURSO_SP`); as marcas nunca vão para a IA. Depois da data, no lugar delas entra um aviso de que a IA não sabe o preço (`SEM_VALOR_VIGENTE`).
 
 **Proteção no código** (`protegerAssunto`, logo depois de `normalizarSaidaLead`):
 - `SAIDA_LEAD_SCHEMA` ganhou `assunto`: AVALIACAO | CURSO | MENTORIA | ALUNO | REEMBOLSO (ausente ou inválido = AVALIACAO). Com alunoDoCurso = sim, AVALIACAO é tratado como ALUNO.
@@ -1871,13 +1871,20 @@ Os demais textos gravados no histórico (`lembrete_sessao_*_v2`, `link_sessao_di
 - Resposta que fica vazia: frase de retorno + passagem para humano.
 - Log `[lead ia] assunto` com assunto, alunoDoCurso, quantas partes foram retiradas e se o reembolso foi forçado.
 
+**Ajustes no assunto CURSO** (2026-12-30, depois de testes em produção: a IA deu o preço sem o link, ofereceu "Quer conhecer melhor?" com SIM / NÃO e, no SIM, mandou 4 mensagens, ainda sem o link):
+- Prompt: link já na primeira resposta a preço, compra ou "como funciona", na mesma mensagem do preço; até 3 mensagens; sem botões; sem despejar o conteúdo; sem prometer resultado nem pressionar; só os fatos da lista (nada de "acesso vitalício").
+- `protegerAssunto`, só em CURSO: retira os botões e mantém o texto; junta as mensagens do meio quando passam de 3 (`MAX_MENSAGENS_CURSO`); e **só deixa sair preço da lista vigente**. No teste com data de janeiro, a IA inventou "R$ 497,00". Frase com outro valor sai e, se não sobrar preço válido, vira "O valor atual do curso está na página.". Vale também para o preço antigo depois de 31/12.
+- `ajustarLinkCurso` (depois de `garantirEntregaOuPassagem`): CURSO, sem passagem nem encerramento, com preço do curso na resposta ou com a pessoa tendo perguntado preço, compra ou como funciona, e link ainda não enviado na conversa → acrescenta "Aqui está a página com todos os detalhes: <link>" na mensagem do preço ou, sem preço, na última antes da pergunta. O link vem do `curso-mentoria.md`. Não acrescenta para aluno nem se a pessoa contou algo de saúde (`PADRAO_SAUDE`, mesma lista de "Curso e saúde").
+- Passagem para humano com questão de saúde: se a IA mandou o link, ele é retirado. Reembolso não é tocado.
+- Log `[lead ia] link do curso` com `acrescentado` ou `retirado`.
+
 **Tempo**: até +3 s antes da IA (≈ 248 s no pior caso, ≈ 297 s no extremo das variáveis; `maxDuration = 300`).
 
 **Env nova**: `PLANILHA_VENDAS_CURSO_ID`. Sem migração.
 
 **Limitações**: (1) o cache de 5 min guarda a planilha inteira: quem compra logo depois de uma leitura pode aparecer como "não" por até 5 min (o prompt trata como aluno quem diz que comprou). (2) CTA "VOZ" é sinal de curso no `curso-mentoria.md`; lead da planilha do ManyChat com essa palavra pode ir para o curso.
 
-**Testes**: `alunosCurso.test.ts`, `cursoMentoriaRegras.test.ts`, `route.test.ts` (blocos "reação com emoji" e "curso e mentoria"). Com a IA de verdade: `AVALIAR_IA=1 npx vitest run src/lib/ia/cursoMentoria.eval.test.ts` (8 chamadas).
+**Testes**: `alunosCurso.test.ts`, `cursoMentoriaRegras.test.ts`, `route.test.ts` (blocos "reação com emoji" e "curso e mentoria"). Com a IA de verdade: `AVALIAR_IA=1 npx vitest run src/lib/ia/cursoMentoria.eval.test.ts` (10 chamadas).
 
 **Revisão de 31/12 (preço de 01/01/2027, planilha e pixel)** — vale por cima do texto abaixo onde divergirem:
 - Preço padrão `39700` (R$ 397). O parcelamento é da InfinitePay: com "repassar taxas" no painel (Configurações do Checkout > Parcelamento e taxas), o cliente paga o juro e o `paid_amount` vem maior que o `amount`. Não há campo de limite de parcelas.

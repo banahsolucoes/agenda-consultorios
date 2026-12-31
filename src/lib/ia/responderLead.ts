@@ -39,7 +39,7 @@ import {
   enviarDocumento,
   enviarMensagemLivre,
 } from "@/lib/whatsapp/enviarMensagem";
-import { montarInstrucoesLead, perguntouValorAvaliacao, protegerAssunto } from "@/lib/ia/cursoMentoriaRegras";
+import { ajustarLinkCurso, montarInstrucoesLead, perguntouValorAvaliacao, protegerAssunto } from "@/lib/ia/cursoMentoriaRegras";
 import { consultarAlunoDoCurso } from "@/lib/whatsapp/alunosCursoSheets";
 import type { CanalWhatsAppResolvido } from "@/lib/whatsapp/canal";
 import { aguardarVezDeResponder, chegouMensagemNova, liberarTrava, ultimaEntradaLida } from "@/lib/ia/filaResposta";
@@ -260,6 +260,7 @@ async function responderNaVez(params: ResponderLeadParams): Promise<void> {
       promptCurso,
       aluno,
       perguntouValorAvaliacao: perguntouValorAvaliacao(turnos),
+      agora,
     });
     saida = protegida.saida;
     console.log("[lead ia] assunto", {
@@ -298,6 +299,16 @@ async function responderNaVez(params: ResponderLeadParams): Promise<void> {
       });
       saida = garantida.saida;
     }
+    // Link da página do curso: entra se a IA esqueceu; não sai em passagem por
+    // saúde (§10.36). Depois de decidida a passagem para humano.
+    const comLink = ajustarLinkCurso(saida, {
+      promptCurso,
+      aluno,
+      turnos,
+      textosEnviados: historico.filter((m) => m.direcao === "saida").map((m) => m.texto),
+    });
+    if (comLink.link) console.log("[lead ia] link do curso", { conversaId, link: comLink.link });
+    saida = comLink.saida;
     // Acolhimento de luto/doença: nenhum emoji alegre, nem nas frases fixas.
     saida = saidaLeadSemEmojisAlegres(saida);
   } catch (erro) {

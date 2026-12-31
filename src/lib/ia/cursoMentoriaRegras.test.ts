@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/prisma", () => ({ prisma: {} }));
 
-import { montarInstrucoesLead, perguntouValorAvaliacao, promptCursoVigente, protegerAssunto } from "./cursoMentoriaRegras";
+import { ajustarLinkCurso, montarInstrucoesLead, perguntouValorAvaliacao, promptCursoVigente, protegerAssunto } from "./cursoMentoriaRegras";
 import { SAIDA_LEAD_SCHEMA, ajustesBaloesLead, textoFixoDoPrompt, type SaidaLead } from "./leadRegras";
 import { carregarPromptCurso, carregarPromptLead } from "./responderLead";
 
@@ -19,6 +19,8 @@ describe("instruções", () => {
     const depois = promptCursoVigente(promptCurso, DEPOIS);
     expect(antes).toContain("R$ 197 à vista");
     expect(depois).not.toMatch(/197|397|18,78/);
+    expect(depois).toContain("- Valor: você não sabe o preço atual.");
+    expect(antes).not.toContain("você não sabe o preço atual");
     for (const t of [antes, depois, promptCursoVigente(promptCurso.replace(/\r?\n/g, "\r\n"), DEPOIS)]) {
       expect(t).not.toContain("ATE_31_12");
       expect(t).toContain("- Não inclui consulta individual com a Dra. Pâmela.\n- ");
@@ -54,7 +56,7 @@ describe("protegerAssunto", () => {
     ...extra,
   });
   const proteger = (s: SaidaLead, perguntou = false, aluno: typeof ALUNO | typeof NAO = NAO) =>
-    protegerAssunto(s, { promptLead, promptCurso, aluno, perguntouValorAvaliacao: perguntou });
+    protegerAssunto(s, { promptLead, promptCurso, aluno, perguntouValorAvaliacao: perguntou, agora: ANTES });
   const textos = (s: SaidaLead) => s.mensagens.map((m) => m.texto);
   const CONVITE: [string, string[]] = [
     "O próximo passo é a avaliação com a Dra. Pâmela, pra chegarmos exatamente no que a sua voz precisa. Vamos agendar sua avaliação?",
@@ -112,6 +114,104 @@ describe("protegerAssunto", () => {
     const jaPassa = proteger(saida("REEMBOLSO", ["Ok."], { passarParaHumano: { resumo: "REEMBOLSO CURSO Ana, 10" } }));
     expect(jaPassa.saida.passarParaHumano!.resumo).toBe("REEMBOLSO CURSO Ana, 10");
     expect(textos(proteger(saida("REEMBOLSO", [])).saida)).toEqual(["Vamos verificar aqui e já te retornamos 🙏"]);
+  });
+});
+
+describe("CURSO: sem botões e com o link da página", () => {
+  const LINK = "https://pamelarachid.com.br/voz-exponencial/";
+  const FRASE = `Aqui está a página com todos os detalhes: ${LINK}`;
+  const PRECO = "O curso está de R$ 397 por R$ 197 à vista, até 31/12/2026.";
+  const PERGUNTA = "Você já canta? O que gostaria de melhorar na sua voz?";
+  const s = (textos: string[], extra: Partial<SaidaLead> = {}): SaidaLead => ({
+    assunto: "CURSO", mensagens: textos.map((texto) => ({ texto, botoes: [] })), posicaoMidiaKit: null, passarParaHumano: null, encerrar: false, ...extra,
+  });
+  const ajustar = (
+    saida: SaidaLead, fala: string,
+    { enviados = [], aluno = NAO }: { enviados?: string[]; aluno?: typeof ALUNO | typeof NAO } = {}
+  ) => {
+    const r = ajustarLinkCurso(saida, { promptCurso, aluno, textosEnviados: enviados, turnos: [{ role: "user", content: fala }] });
+    return { ...r, textos: r.saida.mensagens.map((m) => m.texto) };
+  };
+
+  it("retira os botões e mantém o texto; nos outros assuntos ficam", () => {
+    const com = (assunto: SaidaLead["assunto"]) =>
+      protegerAssunto(
+        s([], { assunto, mensagens: [{ texto: "Quer conhecer melhor o curso?", botoes: ["SIM", "NÃO"] }] }),
+        { promptLead, promptCurso, aluno: NAO, perguntouValorAvaliacao: false, agora: ANTES }
+      ).saida.mensagens;
+    expect(com("CURSO")).toEqual([{ texto: "Quer conhecer melhor o curso?", botoes: [] }]);
+    expect(com("MENTORIA")[0].botoes).toEqual(["SIM", "NÃO"]);
+    expect(com("AVALIACAO")[0].botoes).toEqual(["SIM", "NÃO"]);
+  });
+
+  it("preço fora da lista vigente não sai: inventado, ou o antigo depois de 31/12", () => {
+    const rodar = (textos: string[], agora: Date, perguntou = false) =>
+      protegerAssunto(s(textos), { promptLead, promptCurso, aluno: NAO, perguntouValorAvaliacao: perguntou, agora }).saida.mensagens.map((m) => m.texto);
+    const NA_PAGINA = "O valor atual do curso está na página.";
+    expect(rodar(["O curso é de *R$ 497,00* e parcela no cartão. Você já canta?"], DEPOIS)).toEqual([`${NA_PAGINA} Você já canta?`]);
+    expect(rodar([PRECO, "São 12x de R$ 18,78."], DEPOIS)).toEqual([NA_PAGINA]);
+    expect(rodar([PRECO, "São 12x de R$ 18,78."], ANTES)).toEqual([PRECO, "São 12x de R$ 18,78."]);
+    expect(rodar([`${PRECO} Você economiza R$ 200.`], ANTES)).toEqual([PRECO]);
+    // Valor da avaliação que a pessoa pediu continua saindo.
+    expect(rodar(["A avaliação é R$ 800,00."], DEPOIS, true)).toEqual(["A avaliação é R$ 800,00."]);
+  });
+
+  it("mais de 3 mensagens: as do meio viram uma, sem perder texto; outros assuntos não mudam", () => {
+    const cinco = ["Oi!", "a1", "b2", "c3", PERGUNTA];
+    const rodar = (assunto: SaidaLead["assunto"]) =>
+      protegerAssunto(s(cinco, { assunto }), { promptLead, promptCurso, aluno: NAO, perguntouValorAvaliacao: false, agora: ANTES }).saida.mensagens.map((m) => m.texto);
+    expect(rodar("CURSO")).toEqual(["Oi!", "a1\n\nb2\n\nc3", PERGUNTA]);
+    expect(rodar("MENTORIA")).toEqual(cinco);
+  });
+
+  it("caso real: preço sem link → link na mensagem do preço", () => {
+    const r = ajustar(s(["Oi!", PRECO, PERGUNTA]), "Quanto custa o curso voz exponencial");
+    expect(r.link).toBe("acrescentado");
+    expect(r.textos).toEqual(["Oi!", `${PRECO}\n\n${FRASE}`, PERGUNTA]);
+    // Preço na resposta basta, mesmo sem a pessoa perguntar.
+    expect(ajustar(s([PRECO]), "sim").textos).toEqual([`${PRECO}\n\n${FRASE}`]);
+  });
+
+  it("sem preço na resposta: última mensagem antes da pergunta", () => {
+    for (const fala of ["como funciona o curso?", "quanto custa?", "quero comprar", "me manda o link"]) {
+      expect(ajustar(s(["Oi!", "São aulas gravadas.", PERGUNTA]), fala).textos, fala).toEqual(["Oi!", `São aulas gravadas.\n\n${FRASE}`, PERGUNTA]);
+    }
+    expect(ajustar(s(["São aulas gravadas."]), "como funciona?").textos).toEqual([`São aulas gravadas.\n\n${FRASE}`]);
+  });
+
+  it("pergunta na mesma mensagem: o link entra antes dela", () => {
+    expect(ajustar(s(["São aulas gravadas. Você já canta? 😊"]), "como funciona?").textos).toEqual([
+      `São aulas gravadas.\n\n${FRASE}\n\nVocê já canta? 😊`,
+    ]);
+    expect(ajustar(s(["Você já canta?"]), "como funciona?").textos).toEqual([`${FRASE}\n\nVocê já canta?`]);
+  });
+
+  it("não acrescenta: link na resposta ou já enviado, sem pergunta, aluno, passagem, encerramento, saúde, outro assunto", () => {
+    const base = s([PRECO]);
+    const fala = "quanto custa o curso?";
+    const casos = [
+      ajustar(s([`${PRECO} pamelarachid.com.br/voz-exponencial`]), fala),
+      ajustar(base, fala, { enviados: [FRASE] }),
+      ajustar(s(["Que bom que você canta."]), "eu canto na igreja"),
+      ajustar(base, fala, { aluno: ALUNO }),
+      ajustar(s([PRECO], { passarParaHumano: { resumo: "desconto" } }), fala),
+      ajustar(s([PRECO], { encerrar: true }), fala),
+      ajustar(base, "quanto custa? tive traqueostomia"),
+      ajustar(s([PRECO], { assunto: "MENTORIA" }), fala),
+      ajustar(s([PRECO], { assunto: "AVALIACAO" }), fala),
+      ajustar(s([PRECO], { assunto: "REEMBOLSO" }), fala),
+    ];
+    for (const [i, c] of casos.entries()) expect(c.link, `caso ${i}`).toBeNull();
+  });
+
+  it("passagem por saúde: o link que a IA mandou sai, junto da frase que o apresentava", () => {
+    const passa = { passarParaHumano: { resumo: "CURSO + SAÚDE" } };
+    const r = ajustar(s(["Imagino como foi duro.", `Conheça por aqui:\n${LINK}`, "Vamos verificar aqui e já te retornamos 🙏"], passa), "quero o curso, mas tive traqueostomia");
+    expect(r.link).toBe("retirado");
+    expect(r.textos).toEqual(["Imagino como foi duro.", "Vamos verificar aqui e já te retornamos 🙏"]);
+    expect(ajustar(s([FRASE], passa), "perdi a voz").textos).toEqual(["Vamos verificar aqui e já te retornamos 🙏"]);
+    // Passagem por outro motivo: o link da IA fica.
+    expect(ajustar(s([FRASE], { passarParaHumano: { resumo: "desconto" } }), "tem desconto?").textos).toEqual([FRASE]);
   });
 });
 
